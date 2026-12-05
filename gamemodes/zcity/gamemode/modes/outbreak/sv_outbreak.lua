@@ -3,7 +3,6 @@ MODE.name = "outbreak"
 MODE.PrintName = "Outbreak"
 
 MODE.OverideSpawnPos = true
-MODE.OverrideSpawn = true
 MODE.LootSpawn = false
 MODE.ForBigMaps = false
 MODE.Chance = 0.03
@@ -19,7 +18,7 @@ MODE.TEAM_ZOMBIES = 1
 MODE.MIN_PLAYERS = 4
 
 --- One starting zombie for every this many players.
-MODE.PLAYERS_PER_ZOMBIE = 5
+MODE.PLAYERS_PER_ZOMBIE = 4
 
 --- Seconds before a fallen rebel rises as a zombie.
 MODE.RISE_DELAY = 5
@@ -119,16 +118,17 @@ end
 function MODE:RoundThink()
 end
 
---- Turns a player into a headcrab zombie.
+--- Turns a player into a headcrab zombie, dressed as a zombified rebel so the class always has a skin to fall back on.
 ---@realm server
 ---@param ply Player
 function MODE:MakeZombie(ply)
     ply:SetupTeam(self.TEAM_ZOMBIES)
+    ply.PreZombClass = "Rebel"
     ply:SetPlayerClass("headcrabzombie")
     zb.GiveRole(ply, "Zombie", colorZombie)
 end
 
---- Equips a rebel with a crowbar, a bandage and, for some, a sidearm.
+--- Equips a rebel with a crowbar, a bandage and, for one rebel in four, a sidearm with a spare magazine.
 ---@realm server
 ---@param ply Player
 ---@param index number Position of the rebel in the shuffled list, used to hand out sidearms
@@ -140,11 +140,11 @@ function MODE:EquipRebel(ply, index)
     ply:Give("weapon_hands_sh")
     ply:Give("weapon_bandage_sh")
 
-    if ( index % 3 == 1 ) then
+    if ( index % 4 == 1 ) then
         local sidearm = ply:Give(rebelSidearms[math.random(#rebelSidearms)])
 
         if ( IsValid(sidearm) ) then
-            ply:GiveAmmo(sidearm:GetMaxClip1() * 2, sidearm:GetPrimaryAmmoType(), true)
+            ply:GiveAmmo(sidearm:GetMaxClip1(), sidearm:GetPrimaryAmmoType(), true)
         end
     end
 
