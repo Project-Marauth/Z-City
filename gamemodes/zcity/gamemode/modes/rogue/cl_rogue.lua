@@ -97,7 +97,7 @@ function MODE:HUDPaint()
     local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(), 0, 1)
     local roleColor = ColorAlpha(bIsRogue and colorRogue or colorUnit, 255 * fade)
     local roleText = bIsRogue and "You are the Rogue Unit" or "You are part of the squad"
-    local objective = bIsRogue and "Eliminate the whole squad without being caught. Your silenced pistol and knife are hidden." or "One of your squad has gone rogue. Find them before they kill you all."
+    local objective = bIsRogue and "Eliminate the whole squad without being caught. You carry a silenced pistol, a knife, poisons and explosives." or "One of your squad has gone rogue. Find them before they kill you all."
 
     draw.SimpleText("Rogue Unit", "ZB_HomicideMediumLarge", ScrW() * 0.5, ScrH() * 0.1, Color(220, 220, 220, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
     draw.SimpleText(roleText, "ZB_HomicideMediumLarge", ScrW() * 0.5, ScrH() * 0.5, roleColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
