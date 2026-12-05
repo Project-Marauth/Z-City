@@ -35,6 +35,16 @@ local citizenSupplies = {
     "weapon_hg_smokenade_tpik",
 }
 
+--- Crowd-control kit every Civil Protection officer carries.
+---@type string[]
+local civilProtectionKit = {
+    "weapon_hg_stunstick",
+    "weapon_handcuffs",
+    "weapon_handcuffs_key",
+    "weapon_walkie_talkie",
+    "weapon_bandage_sh",
+}
+
 local colorCitizen = Color(200, 120, 40)
 local colorCivilProtection = Color(40, 110, 200)
 
@@ -145,13 +155,24 @@ function MODE:EquipCitizen(ply, index)
     end
 end
 
---- Equips a Civil Protection officer with the standard Metro Police kit.
+--- Equips a Civil Protection officer for crowd control: armour, a stunstick and cuffs, with a pistol for the squad leader only.
 ---@realm server
 ---@param ply Player
-function MODE:EquipCivilProtection(ply)
+---@param isLeader boolean Whether this officer leads the squad and carries the pistol
+function MODE:EquipCivilProtection(ply, isLeader)
     ply:SetupTeam(self.TEAM_CIVIL_PROTECTION)
-    ply:SetPlayerClass("Metrocop")
+    ply:SetPlayerClass("Metrocop", {bNoEquipment = true})
     zb.GiveRole(ply, "Civil Protection", colorCivilProtection)
+
+    ply:Give("weapon_hands_sh")
+
+    for _, weaponClass in ipairs(civilProtectionKit) do
+        ply:Give(weaponClass)
+    end
+
+    if ( isLeader ) then
+        ply:Give("weapon_hk_usp")
+    end
 
     ply:SelectWeapon("weapon_hg_stunstick")
 end
@@ -176,7 +197,7 @@ function MODE:GiveEquipment()
         if ( index <= citizenCount ) then
             self:EquipCitizen(ply, index)
         else
-            self:EquipCivilProtection(ply)
+            self:EquipCivilProtection(ply, index == citizenCount + 1)
         end
     end
 end
