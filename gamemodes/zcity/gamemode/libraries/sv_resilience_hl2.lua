@@ -20,10 +20,11 @@ zb.resilience.hl2Maps = {
     ttt_hl2_office = true,
 }
 
---- Round weight given to each mode on a Half-Life 2 themed map, keyed by mode name.
+--- Round weight given to each mode on a Half-Life 2 themed map, keyed by mode name; NPC Defense stays at zero until it has been tested with players.
 ---@type table<string, number>
 zb.resilience.hl2ModeChances = {
     hl2dm = 0.14,
+    defense = 0,
     unrest = 0.16,
     outbreak = 0.14,
     rogue = 0.16,
