@@ -30,9 +30,10 @@ zb.resilience.hl2ModeChances = {
     rogue = 0.16,
 }
 
---- Round weight given to the Resilience modes on every other map, keyed by mode name.
+--- Round weight given to the Resilience modes on every other map, keyed by mode name; NPC Defense stays at zero until it has been tested with players.
 ---@type table<string, number>
 zb.resilience.otherModeChances = {
+    defense = 0,
     unrest = 0.08,
     outbreak = 0.07,
     rogue = 0.07,
