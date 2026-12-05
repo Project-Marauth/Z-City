@@ -39,13 +39,15 @@ local blacklist = {
 local allowedPrefix = {
     ["ttt"] = true, ["hmcd"] = true, ["mu"] = true, ["ze"] = false,
     ["zs"] = true, ["tdm"] = true, ["zb"] = false, ["zbattle"] = false,
-    ["gm"] = true, ["ph"] = true, ["cs"] = true, ["de"] = true
+    ["gm"] = true, ["ph"] = true, ["cs"] = true, ["de"] = true,
+    ["d1"] = true
 }
 
 local prefixWeights = {
     ["ttt"] = 18, ["hmcd"] = 19, ["mu"] = 18, ["ze"] = 0,
     ["zs"] = 9,  ["tdm"] = 5,  ["zb"] = 0,  ["zbattle"] = 0,
-    ["gm"] = 20, ["ph"] = 11, ["cs"] = 1,  ["de"] = 1
+    ["gm"] = 20, ["ph"] = 11, ["cs"] = 1,  ["de"] = 1,
+    ["d1"] = 2
 }
 
 local function GetSafeServerName()
