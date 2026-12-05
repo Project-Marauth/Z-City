@@ -49,12 +49,21 @@ local squadKit = {
     "weapon_bandage_sh",
 }
 
---- Extra kit only the rogue carries.
+--- Extra kit only the rogue carries: Homicide's traitor tools, so one rogue can take on a whole squad.
 ---@type string[]
 local rogueKit = {
     "weapon_sogknife",
     "weapon_hg_smokenade_tpik",
+    "weapon_hg_type59_tpik",
+    "weapon_traitor_ied",
+    "weapon_traitor_poison2",
+    "weapon_traitor_poison3",
+    "weapon_traitor_poison_consumable",
+    "weapon_adrenaline",
 }
+
+--- Stamina range the rogue gets, matching Homicide's traitor.
+local ROGUE_STAMINA_RANGE = 220
 
 local colorUnit = Color(70, 140, 220)
 local colorRogue = Color(200, 30, 30)
@@ -63,13 +72,14 @@ util.AddNetworkString("rogue.start")
 util.AddNetworkString("rogue.role")
 util.AddNetworkString("rogue.roundend")
 
---- Returns the squad setup for the current map, or nil when the map has none.
----@realm server
----@return table|nil
-function MODE:GetSquad()
-    local key = self.MapSquads[game.GetMap()]
+--- Squad used on maps that are not listed in the map table.
+MODE.DEFAULT_SQUAD = "metrocop"
 
-    return key and self.Squads[key] or nil
+--- Returns the squad setup for the current map, using Civil Protection on maps that are not listed.
+---@realm server
+---@return table
+function MODE:GetSquad()
+    return self.Squads[self.MapSquads[game.GetMap()] or self.DEFAULT_SQUAD]
 end
 
 --- The rogue's kills and kills of the rogue carry no guilt; every other kill inside the squad does.
@@ -207,6 +217,11 @@ function MODE:EquipMember(ply, squad, bIsRogue, bIsLeader)
             ply:Give(weaponClass)
         end
 
+        if ( ply.organism ) then
+            ply.organism.recoilmul = 1
+            ply.organism.stamina.range = ROGUE_STAMINA_RANGE
+        end
+
         zb.GiveRole(ply, "Rogue Unit", colorRogue)
     else
         zb.GiveRole(ply, squad.unitName, colorUnit)
@@ -219,7 +234,7 @@ end
 --- Picks the rogue and the squad leader at random and equips everyone.
 ---@realm server
 function MODE:GiveEquipment()
-    local squad = self:GetSquad() or self.Squads.metrocop
+    local squad = self:GetSquad()
     local players = {}
 
     for _, ply in player.Iterator() do
@@ -244,12 +259,10 @@ function MODE:GetTeamSpawn()
     return {}, {}
 end
 
---- Starts only on the Citadel, Combine and City 17 maps it is set up for, with enough players.
+--- Starts on any map once there are enough players.
 ---@realm server
 ---@return boolean
 function MODE:CanLaunch()
-    if ( !self:GetSquad() ) then return false end
-
     local playing = 0
 
     for _, ply in player.Iterator() do
