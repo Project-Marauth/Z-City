@@ -24,7 +24,9 @@ zb.resilience.hl2Maps = {
 ---@type table<string, number>
 zb.resilience.hl2ModeChances = {
     hl2dm = 0.14,
-    defense = 0.06,
+    unrest = 0.12,
+    outbreak = 0.10,
+    rogue = 0.12,
 }
 
 --- Returns whether the current map is one of the Half-Life 2 themed maps.
