@@ -23,6 +23,21 @@ MODE.PLAYERS_PER_ZOMBIE = 4
 --- Seconds before a fallen rebel rises as a zombie.
 MODE.RISE_DELAY = 5
 
+--- Computer-controlled zombies spawned when the round starts, on maps with a navmesh.
+MODE.AI_ZOMBIES_START = 3
+
+--- Most computer-controlled zombies alive at once.
+MODE.AI_ZOMBIES_MAX = 8
+
+--- Computer-controlled zombies added by each later wave.
+MODE.AI_ZOMBIES_PER_WAVE = 2
+
+--- Seconds between waves of computer-controlled zombies.
+MODE.AI_WAVE_INTERVAL = 40
+
+--- Closest a computer-controlled zombie may spawn to a living rebel.
+MODE.AI_SPAWN_MIN_DISTANCE = 900
+
 --- Sidearms handed to some rebels at the start of the round.
 ---@type string[]
 local rebelSidearms = {
@@ -105,6 +120,8 @@ end
 function MODE:EndRound()
     local winner = self:GetWinner()
 
+    self:RemoveAIZombies()
+
     timer.Simple(2, function()
         net.Start("outbreak.roundend")
         net.WriteUInt(winner, 2)
@@ -112,10 +129,105 @@ function MODE:EndRound()
     end)
 end
 
-function MODE:RoundStart()
+--- Returns whether the map has a navmesh the computer-controlled zombies can walk on.
+---@realm server
+---@return boolean
+function MODE:CanSpawnAIZombies()
+    return navmesh.IsLoaded() and #navmesh.GetAllNavAreas() > 0
 end
 
+--- Returns the computer-controlled zombies that are still alive.
+---@realm server
+---@return Entity[]
+function MODE:GetAIZombies()
+    local alive = {}
+
+    for _, ent in ipairs(ents.FindByClass("zb_outbreak_zombie")) do
+        if ( ent:Health() > 0 ) then
+            table.insert(alive, ent)
+        end
+    end
+
+    return alive
+end
+
+--- Returns a random walkable spot that is out of reach of every living rebel, or nil when none was found.
+---@realm server
+---@return Vector|nil
+function MODE:FindAIZombieSpawn()
+    local areas = navmesh.GetAllNavAreas()
+    local minDist = self.AI_SPAWN_MIN_DISTANCE * self.AI_SPAWN_MIN_DISTANCE
+    local rebels = self:CheckAlivePlayers()[1]
+
+    for _ = 1, 30 do
+        local area = areas[math.random(#areas)]
+
+        if ( !IsValid(area) or area:IsUnderwater() or area:GetSizeX() < 32 or area:GetSizeY() < 32 ) then continue end
+
+        local pos = area:GetCenter()
+        local bFarEnough = true
+
+        for _, ply in ipairs(rebels) do
+            if ( pos:DistToSqr(ply:GetPos()) < minDist ) then
+                bFarEnough = false
+
+                break
+            end
+        end
+
+        if ( bFarEnough ) then
+            return pos
+        end
+    end
+
+    return nil
+end
+
+--- Spawns up to the given number of computer-controlled zombies, staying under the cap.
+---@realm server
+---@param count number
+function MODE:SpawnAIZombies(count)
+    if ( !self:CanSpawnAIZombies() ) then return end
+
+    local room = self.AI_ZOMBIES_MAX - #self:GetAIZombies()
+
+    for _ = 1, math.min(count, room) do
+        local pos = self:FindAIZombieSpawn()
+
+        if ( !pos ) then return end
+
+        local zombie = ents.Create("zb_outbreak_zombie")
+
+        if ( !IsValid(zombie) ) then return end
+
+        zombie:SetPos(pos + Vector(0, 0, 4))
+        zombie:SetAngles(Angle(0, math.random(0, 359), 0))
+        zombie:Spawn()
+    end
+end
+
+--- Removes every computer-controlled zombie.
+---@realm server
+function MODE:RemoveAIZombies()
+    for _, ent in ipairs(ents.FindByClass("zb_outbreak_zombie")) do
+        ent:Remove()
+    end
+end
+
+--- Releases the first computer-controlled zombies when the round begins.
+---@realm server
+function MODE:RoundStart()
+    self.nextAIWave = CurTime() + self.AI_WAVE_INTERVAL
+    self:SpawnAIZombies(self.AI_ZOMBIES_START)
+end
+
+--- Sends in a new wave of computer-controlled zombies every so often.
+---@realm server
 function MODE:RoundThink()
+    if ( zb.ROUND_STATE != 1 or CurTime() < (self.nextAIWave or 0) ) then return end
+
+    self.nextAIWave = CurTime() + self.AI_WAVE_INTERVAL
+    self:SpawnAIZombies(self.AI_ZOMBIES_PER_WAVE)
 end
 
 --- Turns a player into a headcrab zombie, dressed as a zombified rebel so the class always has a skin to fall back on.
