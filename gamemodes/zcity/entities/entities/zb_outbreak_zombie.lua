@@ -37,6 +37,9 @@ ENT.SEARCH_RADIUS = 5000
 --- Seconds between idle moans.
 ENT.MOAN_INTERVAL = 9
 
+--- Squared speed below which the zombie counts as standing still and stops playing its walk animation.
+ENT.STILL_SPEED_SQR = 400
+
 function ENT:Initialize()
     self:SetModel(self.MODEL)
     self:SetCollisionBounds(Vector(-13, -13, 0), Vector(13, 13, 72))
@@ -124,6 +127,16 @@ function ENT:Attack(target)
     coroutine.wait(self.ATTACK_RECOVERY)
 end
 
+--- Plays the walk animation while the zombie is moving and the idle one while it waits, for example below a ledge it cannot climb.
+---@realm server
+function ENT:UpdateMovementActivity()
+    local activity = self.loco:GetVelocity():Length2DSqr() > self.STILL_SPEED_SQR and ACT_WALK or ACT_IDLE
+
+    if ( self:GetActivity() != activity ) then
+        self:StartActivity(activity)
+    end
+end
+
 --- Follows a navmesh path towards a rebel, recomputing it as they move, until the zombie is close enough to swing.
 ---@realm server
 ---@param target Player
@@ -156,6 +169,7 @@ function ENT:ChaseTarget(target)
         end
 
         path:Update(self)
+        self:UpdateMovementActivity()
 
         if ( self.loco:IsStuck() ) then
             self:HandleStuck()
