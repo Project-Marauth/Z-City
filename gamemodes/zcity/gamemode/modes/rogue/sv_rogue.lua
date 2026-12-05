@@ -72,13 +72,14 @@ util.AddNetworkString("rogue.start")
 util.AddNetworkString("rogue.role")
 util.AddNetworkString("rogue.roundend")
 
---- Returns the squad setup for the current map, or nil when the map has none.
----@realm server
----@return table|nil
-function MODE:GetSquad()
-    local key = self.MapSquads[game.GetMap()]
+--- Squad used on maps that are not listed in the map table.
+MODE.DEFAULT_SQUAD = "metrocop"
 
-    return key and self.Squads[key] or nil
+--- Returns the squad setup for the current map, using Civil Protection on maps that are not listed.
+---@realm server
+---@return table
+function MODE:GetSquad()
+    return self.Squads[self.MapSquads[game.GetMap()] or self.DEFAULT_SQUAD]
 end
 
 --- The rogue's kills and kills of the rogue carry no guilt; every other kill inside the squad does.
@@ -233,7 +234,7 @@ end
 --- Picks the rogue and the squad leader at random and equips everyone.
 ---@realm server
 function MODE:GiveEquipment()
-    local squad = self:GetSquad() or self.Squads.metrocop
+    local squad = self:GetSquad()
     local players = {}
 
     for _, ply in player.Iterator() do
@@ -258,12 +259,10 @@ function MODE:GetTeamSpawn()
     return {}, {}
 end
 
---- Starts only on the Citadel, Combine and City 17 maps it is set up for, with enough players.
+--- Starts on any map once there are enough players.
 ---@realm server
 ---@return boolean
 function MODE:CanLaunch()
-    if ( !self:GetSquad() ) then return false end
-
     local playing = 0
 
     for _, ply in player.Iterator() do
