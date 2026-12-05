@@ -49,12 +49,21 @@ local squadKit = {
     "weapon_bandage_sh",
 }
 
---- Extra kit only the rogue carries.
+--- Extra kit only the rogue carries: Homicide's traitor tools, so one rogue can take on a whole squad.
 ---@type string[]
 local rogueKit = {
     "weapon_sogknife",
     "weapon_hg_smokenade_tpik",
+    "weapon_hg_type59_tpik",
+    "weapon_traitor_ied",
+    "weapon_traitor_poison2",
+    "weapon_traitor_poison3",
+    "weapon_traitor_poison_consumable",
+    "weapon_adrenaline",
 }
+
+--- Stamina range the rogue gets, matching Homicide's traitor.
+local ROGUE_STAMINA_RANGE = 220
 
 local colorUnit = Color(70, 140, 220)
 local colorRogue = Color(200, 30, 30)
@@ -205,6 +214,11 @@ function MODE:EquipMember(ply, squad, bIsRogue, bIsLeader)
 
         for _, weaponClass in ipairs(rogueKit) do
             ply:Give(weaponClass)
+        end
+
+        if ( ply.organism ) then
+            ply.organism.recoilmul = 1
+            ply.organism.stamina.range = ROGUE_STAMINA_RANGE
         end
 
         zb.GiveRole(ply, "Rogue Unit", colorRogue)
