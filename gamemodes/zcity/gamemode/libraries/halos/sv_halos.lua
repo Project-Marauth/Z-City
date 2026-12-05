@@ -10,7 +10,7 @@ zb.HaloRoles = zb.HaloRoles or {}     -- [SteamID64] = {name = string, color = C
 zb.HaloCorpses = zb.HaloCorpses or {} -- [ragdoll EntIndex] = snapshot of the owner's info at death
 
 local function CanSeeRoles(ply)
-	return IsValid(ply) and ply:IsAdmin() -- IsAdmin() is true for superadmins as well
+	return IsValid(ply) and ply:IsAdmin() and (not ply:Alive() or ply:Team() == TEAM_SPECTATOR) -- IsAdmin() is true for superadmins as well
 end
 
 -- zb.GiveRole is used by every mode (homicide, tdm, riot, coop, custom modes...),
