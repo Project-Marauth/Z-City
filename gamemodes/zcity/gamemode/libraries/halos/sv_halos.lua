@@ -110,6 +110,30 @@ hook.Add("PlayerDeath", "ZB_Halos_MarkCorpse", function(ply)
 	end)
 end)
 
+--- Keeps every living player and every tracked corpse networked to dead and spectating players, so their halos and labels stay visible anywhere on the map instead of vanishing when the entity leaves the viewer's PVS.
+---@realm server
+---@param ply Player
+local function AddHaloTargetsToPVS(ply)
+	if ply:Alive() and ply:Team() ~= TEAM_SPECTATOR then return end
+
+	for _, other in player.Iterator() do
+		if other == ply or not other:Alive() then continue end
+
+		local ent = hg.GetCurrentCharacter and hg.GetCurrentCharacter(other) or other
+		AddOriginToPVS((IsValid(ent) and ent or other):GetPos())
+	end
+
+	for idx in pairs(zb.HaloCorpses) do
+		local ragdoll = Entity(idx)
+
+		if IsValid(ragdoll) then
+			AddOriginToPVS(ragdoll:GetPos())
+		end
+	end
+end
+
+hook.Add("SetupPlayerVisibility", "ZB_Halos_PVS", AddHaloTargetsToPVS)
+
 local lastPayload
 local nextSync = 0
 
