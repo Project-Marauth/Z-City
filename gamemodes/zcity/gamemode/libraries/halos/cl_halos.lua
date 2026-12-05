@@ -20,7 +20,8 @@ local adminInfo = {players = {}, corpses = {}}
 net.Receive("ZB_HaloAdminInfo", function()
 	local len = net.ReadUInt(32)
 	local data = net.ReadData(len)
-	if not LocalPlayer():IsAdmin() then return end
+	local lply = LocalPlayer()
+	if not IsValid(lply) or not lply:IsAdmin() then return end
 
 	local json = util.Decompress(data or "")
 	local tbl = json and util.JSONToTable(json)
