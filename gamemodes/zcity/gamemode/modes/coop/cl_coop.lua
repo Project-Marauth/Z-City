@@ -102,6 +102,8 @@ local cinematicGrade = CreateClientConVar("zb_coop_cinematic_grade", "1", true, 
 
 local filmGrain = CreateClientConVar("zb_coop_film_grain", "1", true, false, "Lay a light film grain over the picture in Half-Life 2 CO-OP", 0, 1)
 
+local castShown = CreateClientConVar("zb_coop_cast_shown", "0", false, false, "Whether this game session has already credited the squad in a Half-Life 2 CO-OP opening", 0, 1)
+
 local softFocus = CreateClientConVar("zb_coop_soft_focus", "1", true, false, "Soften the top and bottom of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
 
 --- Side in pixels of the square of grain tiled over the screen.
@@ -160,8 +162,8 @@ local cuesPlayed = {}
 --- Plays the sounds of the opening as their moments come, each once a round, and skips the ones a player joining late has already missed.
 ---@param now number Seconds since the round started.
 local function PlayIntroCues(now)
-    if ( cueRound != zb.ROUND_START ) then
-        cueRound = zb.ROUND_START
+    if ( cueRound != zb.coop.introStart ) then
+        cueRound = zb.coop.introStart
         cuesPlayed = {}
     end
 
@@ -189,6 +191,7 @@ net.Receive("coop_start", function()
     hg.DynaMusic:Start("hl_coop")
     zb.coop.result = nil
     zb.coop.arrival = nil
+    zb.coop.introStart = CurTime()
 end)
 
 net.Receive("zb.coop.arrival", function()
@@ -396,7 +399,7 @@ local lastHeartbeat
 
 local cinematicFrame = -1
 
-local cinematic = {bars = 0, grade = 0, black = 0, intro = 0}
+local cinematic = {bars = 0, grade = 0, black = 0, focus = 0, intro = 0}
 
 --- Returns how far a big enemy's arrival frames the picture, from 0 to 1, while its name is on screen.
 ---@return number
@@ -432,13 +435,13 @@ local function GetCountdownWarning()
 end
 
 --- Works out once a frame how far the picture is framed: the letterbox, the colour grade and the black of the opening and of rejoining the squad, from the round's opening, a big enemy's arrival, the end of the exit countdown, whether the player is dead and whether the map has ended.
----@return table cinematic With bars, grade and black from 0 to 1, and intro, the seconds since the round started.
+---@return table cinematic With bars, grade, black and focus from 0 to 1, and intro, the seconds since the opening started.
 local function GetCinematic()
     if ( cinematicFrame == FrameNumber() ) then return cinematic end
 
     cinematicFrame = FrameNumber()
 
-    local now = CurTime() - (zb.ROUND_START or CurTime())
+    local now = zb.coop.introStart and CurTime() - zb.coop.introStart or math.huge
     local bDead = IsValid(lply) and !lply:Alive() and lply:Team() != TEAM_SPECTATOR
     local target = zb.coop.result and 1 or (bDead and DEAD_HOLD or 0)
 
@@ -462,9 +465,12 @@ local function GetCinematic()
     local held = math.max(Smooth(hold), ARRIVAL_HOLD * GetArrivalHold())
     local respawnBlack = 1 - Ramp(CurTime(), respawnedAt + 0.3, respawnedAt + RESPAWN_FADE)
 
+    local introBars = 1 - Ramp(now, INTRO.barsFrom, INTRO.barsTo)
+
     cinematic.intro = now
     cinematic.black = math.max(1 - Ramp(now, INTRO.blackFrom, INTRO.blackTo), respawnBlack)
-    cinematic.bars = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.barsTo), held)
+    cinematic.bars = math.max(introBars, held)
+    cinematic.focus = math.max(introBars, zb.coop.result and held or 0)
     cinematic.grade = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.gradeTo), held)
 
     return cinematic
@@ -598,7 +604,7 @@ function MODE:RenderScreenspaceEffects()
     local w, h = ScrW(), ScrH()
 
     DrawGrade(state.grade)
-    DrawSoftFocus(state.bars)
+    DrawSoftFocus(state.focus)
     DrawVignette(state.grade)
     DrawGrain(state.grade)
 
@@ -637,12 +643,12 @@ function MODE:DrawWaiting()
     DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(true), colorAmber, Scale(6))
 end
 
-local castRound
+local castOpening
 
---- Returns the squad's names as an opening credit, shown on the first opening a player sees each session; nil on every later one or with nobody else to credit.
+--- Returns the squad's names as an opening credit, shown on the first opening a player sees each game session; nil on every later one or with nobody else to credit.
 ---@return string|nil
 local function GetCastLine()
-    if ( castRound and castRound != zb.ROUND_START ) then return end
+    if ( castOpening != zb.coop.introStart and castShown:GetBool() ) then return end
 
     local names = {}
 
@@ -654,7 +660,8 @@ local function GetCastLine()
 
     if ( #names < 2 ) then return end
 
-    castRound = zb.ROUND_START
+    castOpening = zb.coop.introStart
+    castShown:SetBool(true)
 
     local shown = math.min(#names, 5)
     local line = table.concat(names, ",  ", 1, shown - 1)
@@ -977,14 +984,14 @@ function MODE:DrawResult()
     local duration = zb.coop.CREDITS_TIME - zb.coop.RESULT_DELAY
     local drift = -Scale(26) * Smooth(elapsed / duration)
 
-    DrawBlur(Ramp(elapsed, 0, 2))
+    DrawBlur(0.45 * Ramp(elapsed, 0, 2))
 
     if ( !result.bTransitionCued and elapsed >= duration - 2.6 ) then
         result.bTransitionCued = true
         PlayCue(SOUNDS.transition, 0.4)
     end
 
-    surface.SetDrawColor(0, 0, 0, 175 * Ramp(elapsed, 0, 1.6))
+    surface.SetDrawColor(0, 0, 0, 130 * Ramp(elapsed, 0, 1.6))
     surface.DrawRect(-1, -1, w + 2, h + 2)
 
     local heading, title = GetChapterTitle(result.map)
