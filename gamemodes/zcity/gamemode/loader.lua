@@ -1,15 +1,27 @@
+-- Write time each client file had when it was last sent to clients, so a Lua refresh only re-sends files that actually changed instead of the whole gamemode, which overflows every player's connection.
+zb.clientFileTimes = zb.clientFileTimes or {}
+
+local function SendToClients(fileName)
+	local fileTime = file.Time(fileName, "LUA")
+
+	if zb.gamemodeLoaded and zb.clientFileTimes[fileName] == fileTime then return end
+
+	zb.clientFileTimes[fileName] = fileTime
+	AddCSLuaFile(fileName)
+end
+
 local function IncluderFunc(fileName)
 	if (fileName:find("sv_")) then
 		include(fileName)
 	elseif (fileName:find("shared.lua") or fileName:find("sh_")) then
 		if (SERVER) then
-			AddCSLuaFile(fileName)
+			SendToClients(fileName)
 		end
 
 		include(fileName)
 	elseif (fileName:find("cl_")) then
 		if (SERVER) then
-			AddCSLuaFile(fileName)
+			SendToClients(fileName)
 		else
 			include(fileName)
 		end
