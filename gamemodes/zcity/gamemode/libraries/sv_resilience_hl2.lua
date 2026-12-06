@@ -48,7 +48,8 @@ end
 
 --- Applies this map's round weights, and lets the Half-Life 2 modes run on Half-Life 2 themed maps even though those maps are small.
 ---@realm server
-function zb.resilience.ApplyHL2Modes()
+---@param bKeepQueue boolean|nil Leave the upcoming round queue as it is, as after a Lua refresh mid-session
+function zb.resilience.ApplyHL2Modes(bKeepQueue)
     local bHL2Map = zb.resilience.IsHL2Map()
     local weights = bHL2Map and zb.resilience.hl2ModeChances or zb.resilience.otherModeChances
 
@@ -66,11 +67,15 @@ function zb.resilience.ApplyHL2Modes()
         end
     end
 
-    if ( zb.RerollChances ) then
+    if ( !bKeepQueue and zb.RerollChances ) then
         zb.RerollChances()
     end
 end
 
 hook.Add("InitPostEntity", "zb.resilience.ApplyHL2Modes", function()
     zb.resilience.ApplyHL2Modes()
+end)
+
+hook.Add("OnReloaded", "zb.resilience.ApplyHL2Modes", function()
+    zb.resilience.ApplyHL2Modes(true)
 end)

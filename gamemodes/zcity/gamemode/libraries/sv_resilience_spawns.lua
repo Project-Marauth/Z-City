@@ -187,19 +187,19 @@ end
 --- Makes Z-City's random spawn pick from the spread-out positions during Homicide-like rounds, still choosing the one furthest from everyone.
 ---@realm server
 function zb.resilience.HookRandomSpawn()
-    local baseGetRandomSpawn = zb.resilience.baseGetRandomSpawn or zb.GetRandomSpawn
+    if ( !zb.GetRandomSpawn or zb.GetRandomSpawn == zb.resilience.randomSpawnWrapper ) then return end
 
-    if ( !baseGetRandomSpawn ) then return end
+    local baseGetRandomSpawn = zb.GetRandomSpawn
 
-    zb.resilience.baseGetRandomSpawn = baseGetRandomSpawn
-
-    function zb:GetRandomSpawn(target, spawns)
+    zb.resilience.randomSpawnWrapper = function(self, target, spawns)
         if ( (!spawns or table.IsEmpty(spawns)) and zb.resilience.UsesSpreadSpawns() ) then
             return baseGetRandomSpawn(self, target, zb.resilience.spreadSpawns)
         end
 
         return baseGetRandomSpawn(self, target, spawns)
     end
+
+    zb.GetRandomSpawn = zb.resilience.randomSpawnWrapper
 end
 
 --- Generates the spawn points and the spread-out spawns once the map's navmesh has finished loading, checking every second for a while.
@@ -217,4 +217,8 @@ end
 hook.Add("InitPostEntity", "zb.resilience.PrepareSpawns", function()
     zb.resilience.HookRandomSpawn()
     zb.resilience.PrepareSpawnsWhenNavmeshLoads()
+end)
+
+hook.Add("OnReloaded", "zb.resilience.PrepareSpawns", function()
+    zb.resilience.HookRandomSpawn()
 end)
