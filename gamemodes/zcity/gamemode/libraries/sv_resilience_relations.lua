@@ -88,6 +88,29 @@ zb.relations.dispositions = {
 ---@type table<Player, string>
 zb.relations.playerFactions = zb.relations.playerFactions or {}
 
+--- Returns whether a player is in play: alive, not on the spectator team and not in an observer mode; everyone else is invisible to NPCs.
+---@realm server
+---@param ply Player
+---@return boolean
+function zb.relations.IsInPlay(ply)
+    return ply:Alive() and ply:Team() != TEAM_SPECTATOR and ply:GetObserverMode() == OBS_MODE_NONE
+end
+
+--- Hides a player who is out of play from every NPC, and shows them again once they are back in play, only undoing what this system did.
+---@realm server
+---@param ply Player
+function zb.relations.UpdateTargetability(ply)
+    local bInPlay = zb.relations.IsInPlay(ply)
+
+    if ( !bInPlay and !ply.zbRelationsHidden ) then
+        ply.zbRelationsHidden = true
+        ply:SetNoTarget(true)
+    elseif ( bInPlay and ply.zbRelationsHidden ) then
+        ply.zbRelationsHidden = nil
+        ply:SetNoTarget(false)
+    end
+end
+
 --- Returns the faction a player currently belongs to.
 ---@realm server
 ---@param ply Player
@@ -135,7 +158,7 @@ function zb.relations.ApplyNPC(npc)
     if ( !npcFaction ) then return end
 
     for _, ply in player.Iterator() do
-        if ( ply:Alive() ) then
+        if ( zb.relations.IsInPlay(ply) ) then
             zb.relations.Apply(npc, ply, npcFaction)
         end
     end
@@ -156,11 +179,13 @@ function zb.relations.ApplyPlayer(ply)
     end
 end
 
---- Rebuilds relationships for every living player whose faction changed, for example after a role or class change.
+--- Hides players who are out of play from NPCs and rebuilds relationships for every player in play whose faction changed, for example after a role or class change.
 ---@realm server
 function zb.relations.Sweep()
     for _, ply in player.Iterator() do
-        if ( !ply:Alive() ) then continue end
+        zb.relations.UpdateTargetability(ply)
+
+        if ( !zb.relations.IsInPlay(ply) ) then continue end
 
         if ( zb.relations.playerFactions[ply] != zb.relations.GetPlayerFaction(ply) ) then
             zb.relations.ApplyPlayer(ply)
@@ -168,11 +193,16 @@ function zb.relations.Sweep()
     end
 end
 
---- Forgets a player's faction when they die, so they are set up afresh when they come back.
+--- Forgets a player's faction when they die and hides them from NPCs straight away, so they are set up afresh when they come back.
 ---@realm server
 ---@param ply Player
 function zb.relations.Forget(ply)
     zb.relations.playerFactions[ply] = nil
+
+    if ( IsValid(ply) and !ply.zbRelationsHidden ) then
+        ply.zbRelationsHidden = true
+        ply:SetNoTarget(true)
+    end
 end
 
 hook.Add("OnEntityCreated", "zb.relations.NewNPC", function(ent)
@@ -184,6 +214,17 @@ hook.Add("OnEntityCreated", "zb.relations.NewNPC", function(ent)
 end)
 
 hook.Add("PlayerDeath", "zb.relations.Forget", zb.relations.Forget)
-hook.Add("PlayerDisconnected", "zb.relations.Forget", zb.relations.Forget)
+
+hook.Add("PlayerDisconnected", "zb.relations.Forget", function(ply)
+    zb.relations.playerFactions[ply] = nil
+end)
+
+hook.Add("PlayerSpawn", "zb.relations.Spawn", function(ply)
+    timer.Simple(0, function()
+        if ( IsValid(ply) ) then
+            zb.relations.UpdateTargetability(ply)
+        end
+    end)
+end)
 
 timer.Create("zb.relations.Sweep", zb.relations.SWEEP_INTERVAL, 0, zb.relations.Sweep)
