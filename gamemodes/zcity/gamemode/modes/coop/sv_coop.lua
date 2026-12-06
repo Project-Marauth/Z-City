@@ -219,7 +219,7 @@ function MODE:ShouldRoundEnd()
 
 
     if (lives <= 0) and (hg.MapCompleted or false) then
-        timer.Simple(5, function()
+        timer.Simple(zb.coop.CREDITS_TIME - 0.5, function()
             hg.AddMapToTable(game.GetMap())
 
             if hg.CoopPersistence and hg.CoopPersistence.SaveAllPlayers then
@@ -478,7 +478,7 @@ function MODE:EndRound()
     local nextMap = bCompleted and hg.NextMap or game.GetMap()
     local duration = CurTime() - (zb.ROUND_START or CurTime())
 
-    timer.Simple(2, function()
+    timer.Simple(zb.coop.RESULT_DELAY, function()
         zb.coop.SendResult(bCompleted, nextMap, duration)
     end)
 end

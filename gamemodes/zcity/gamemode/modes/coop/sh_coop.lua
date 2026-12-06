@@ -40,6 +40,14 @@ MODE.Maps = {
 
 zb.coop = zb.coop or {}
 
+--- Seconds from the end of a map to the next map or the restart, long enough for the closing credits to play out.
+zb.coop.CREDITS_TIME = 16
+
+--- Seconds from the end of a map to the closing credits showing up.
+zb.coop.RESULT_DELAY = 1.5
+
+MODE.end_time = zb.coop.CREDITS_TIME
+
 --- Half-Life 2's chapters in order, each with the campaign maps it covers, for the intro card and the results screen.
 ---@type table[]
 zb.coop.CHAPTERS = {
