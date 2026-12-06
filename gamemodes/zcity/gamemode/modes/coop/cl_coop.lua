@@ -2,212 +2,284 @@ MODE.name = "coop"
 
 local MODE = MODE
 
-net.Receive("coop_start",function()
-    surface.PlaySound("hl2mode1.wav")
-	zb.RemoveFade()
-	hg.DynaMusic:Start("hl_coop")
-end)
+zb = zb or {}
+zb.coop = zb.coop or {}
 
-local teams = {
-	[0] = {
-		objective = "Go to the end of the map!",
-		name = "rebel",
-		color1 = Color(155,55,0),
-		color2 = Color(129,129,129)
-	}
-}
+--- Accent colour of the campaign's screens.
+local colorAccent = Color(255, 134, 44)
 
-function MODE:RenderScreenspaceEffects()
-    if zb.ROUND_START + 7.5 < CurTime() then return end
-    local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(),0,1)
+--- Colour of secondary text.
+local colorDim = Color(200, 200, 200)
 
-    surface.SetDrawColor(0,0,0,255 * fade)
-    surface.DrawRect(-1,-1,ScrW() + 1,ScrH() + 1)
-end
+--- Background of the results panel.
+local colorPanel = Color(12, 12, 12, 225)
 
-function MODE:HUDPaint()
+--- Seconds the intro card stays up after the round starts.
+local INTRO_TIME = 8.5
 
-	local startTimer = GetGlobalVar("coop_first_round_timer", 0)
+--- How many units make one metre on the exit marker.
+local UNITS_PER_METRE = 52.49
 
-	if startTimer > CurTime() then
-		surface.SetFont("ZB_HomicideMediumLarge")
+local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "Show the marker pointing to the exit in Half-Life 2 CO-OP", 0, 1)
 
-		local w, h = surface.GetTextSize("Awaiting players: ")
-		local w2, h2 = surface.GetTextSize("00:00")
-
-		surface.SetTextPos(sw * 0.5 - (w + w2) * 0.5, sh * 0.1 - h * 0.5)
-		surface.SetTextColor(Color(0,162,255, 255))
-		surface.DrawText("Awaiting players: ")
-		
-		surface.SetTextPos(sw * 0.5 + (w - w2) * 0.5, sh * 0.1 - h * 0.5)
-		surface.DrawText(string.FormattedTime(startTimer - CurTime(), "%02i:%02i"))
-	end
-
-    if zb.ROUND_START + 8.5 < CurTime() then return end
-
-	if not lply:Alive() then return end
-	zb.RemoveFade()
-    local fade = math.Clamp(zb.ROUND_START + 8 - CurTime(),0,1)
-	local team_ = lply:Team()
-    draw.SimpleText("Homicide | CO-OP", "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.1, Color(0,162,255, 255 * fade), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    local Rolename = (lply.role and lply.role.name) or "Unknown"
-    local ColorRole = teams[0].color1
-    ColorRole.a = 255 * fade
-    draw.SimpleText("You are "..Rolename , "ZB_HomicideMediumLarge", sw * 0.5, sh * 0.5, ColorRole, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-    local Objective = lply.PlayerClassName == "Gordon" and "Lead the resistance to victory!" or "Follow the Gordon!"
-    local ColorObj = teams[0].color2
-    ColorObj.a = 255 * fade
-    draw.SimpleText( Objective, "ZB_HomicideMedium", sw * 0.5, sh * 0.9, ColorObj, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-end
-
-local CreateEndMenu
-
-net.Receive("coop_roundend",function()
-    CreateEndMenu()
-end)
-
-local colGray = Color(85,85,85,255)
-local colRed = Color(130,10,10)
-local colRedUp = Color(160,30,30)
-
-local colBlue = Color(10,10,160)
-local colBlueUp = Color(40,40,160)
-local col = Color(255,255,255,255)
-
-local colSpect1 = Color(75,75,75,255)
-local colSpect2 = Color(255,255,255)
-
-local colorBG = Color(55,55,55,255)
-local colorBGBlacky = Color(40,40,40,255)
-
-local blurMat = Material("pp/blurscreen")
-local Dynamic = 0
-
-BlurBackground = BlurBackground or hg.DrawBlur
-
-if IsValid(hmcdEndMenu) then
+if ( IsValid(hmcdEndMenu) ) then
     hmcdEndMenu:Remove()
     hmcdEndMenu = nil
 end
 
-CreateEndMenu = function()
-	if IsValid(hmcdEndMenu) then
-		hmcdEndMenu:Remove()
-		hmcdEndMenu = nil
-	end
-	Dynamic = 0
-	hmcdEndMenu = vgui.Create("ZFrame")
+net.Receive("coop_start", function()
+    surface.PlaySound("hl2mode1.wav")
+    zb.RemoveFade()
+    hg.DynaMusic:Start("hl_coop")
+    zb.coop.result = nil
+end)
 
-    surface.PlaySound("ambient/alarms/warningbell1.wav")
+net.Receive("zb.coop.result", function()
+    local result = {
+        bCompleted = net.ReadBool(),
+        map = net.ReadString(),
+        nextMap = net.ReadString(),
+        duration = net.ReadUInt(20),
+        players = {},
+        receivedAt = RealTime(),
+    }
 
-	local sizeX,sizeY = ScrW() / 2.5 ,ScrH() / 1.2
-	local posX,posY = ScrW() / 1.3 - sizeX / 2,ScrH() / 2 - sizeY / 2
+    for _ = 1, net.ReadUInt(6) do
+        table.insert(result.players, {
+            name = net.ReadString(),
+            kills = net.ReadUInt(16),
+            deaths = net.ReadUInt(16),
+            bReached = net.ReadBool(),
+        })
+    end
 
-	hmcdEndMenu:SetPos(posX,posY)
-	hmcdEndMenu:SetSize(sizeX,sizeY)
-	--hmcdEndMenu:SetBackgroundColor(colGray)
-	hmcdEndMenu:MakePopup()
-	hmcdEndMenu:SetKeyboardInputEnabled(false)
-	hmcdEndMenu:ShowCloseButton(false)
+    zb.coop.result = result
 
-	local closebutton = vgui.Create("DButton",hmcdEndMenu)
-	closebutton:SetPos(5,5)
-	closebutton:SetSize(ScrW() / 20,ScrH() / 30)
-	closebutton:SetText("")
-	
-	closebutton.DoClick = function()
-		if IsValid(hmcdEndMenu) then
-			hmcdEndMenu:Close()
-			hmcdEndMenu = nil
-		end
-	end
+    surface.PlaySound(result.bCompleted and "ambient/alarms/warningbell1.wav" or "ambient/levels/citadel/strange_talk5.wav")
+end)
 
-	closebutton.Paint = function(self,w,h)
-		surface.SetDrawColor( 122, 122, 122, 255)
-        surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-		surface.SetFont( "ZB_InterfaceMedium" )
-		surface.SetTextColor(col.r,col.g,col.b,col.a)
-		local lengthX, lengthY = surface.GetTextSize("Close")
-		surface.SetTextPos( lengthX - lengthX/1.1, 4)
-		surface.DrawText("Close")
-	end
+--- Returns a colour with a different alpha, leaving the original alone.
+---@param color Color
+---@param alpha number
+---@return Color
+local function WithAlpha(color, alpha)
+    return Color(color.r, color.g, color.b, alpha)
+end
 
-    hmcdEndMenu.PaintOver = function(self,w,h)
+--- Returns the title lines of a map: the chapter heading and its name, or a plain campaign heading off the Half-Life 2 maps.
+---@param map string|nil
+---@return string heading
+---@return string title
+local function GetChapterTitle(map)
+    local number, name = zb.coop.GetChapter(map)
 
-		surface.SetFont( "ZB_InterfaceMediumLarge" )
-		surface.SetTextColor(col.r,col.g,col.b,col.a)
-		local lengthX, lengthY = surface.GetTextSize("Players:")
-		surface.SetTextPos(w / 2 - lengthX/2,20)
-		surface.DrawText("Players:")
+    if ( number ) then
+        return "CHAPTER " .. number, string.upper(name)
+    end
 
-	end
-	-- PLAYERS
-	local DScrollPanel = vgui.Create("DScrollPanel", hmcdEndMenu)
-	DScrollPanel:SetPos(10, 80)
-	DScrollPanel:SetSize(sizeX - 20, sizeY - 90)
-	function DScrollPanel:Paint( w, h )
+    return "CAMPAIGN", string.upper(map or game.GetMap())
+end
 
-		surface.SetDrawColor( 255, 0, 0, 128)
-        surface.DrawOutlinedRect( 0, 0, w, h, 2.5 )
-	end
+function MODE:RenderScreenspaceEffects()
+    if ( zb.ROUND_START + 7.5 < CurTime() ) then return end
 
-	for i, ply in player.Iterator() do
-		if ply:Team() == TEAM_SPECTATOR then continue end
-		local but = vgui.Create("DButton",DScrollPanel)
-		but:SetSize(100,50)
-		but:Dock(TOP)
-		but:DockMargin( 8, 6, 8, -1 )
-		but:SetText("")
-		but.Paint = function(self,w,h)
-			if !IsValid(ply) then return end
-            local col1 = (ply:Alive() and colRed) or colGray
-            local col2 = (ply:Alive() and colRedUp) or colSpect1
-			surface.SetDrawColor(col1.r,col1.g,col1.b,col1.a)
-			surface.DrawRect(0,0,w,h)
-			surface.SetDrawColor(col2.r,col2.g,col2.b,col2.a)
-			surface.DrawRect(0,h/2,w,h/2)
+    local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(), 0, 1)
 
-            local col = ply:GetPlayerColor():ToColor()
-			surface.SetFont( "ZB_InterfaceMediumLarge" )
-			local lengthX, lengthY = surface.GetTextSize( ply:GetPlayerName() or "He quited..." )
-			
-			surface.SetTextColor(0,0,0,255)
-			surface.SetTextPos(w / 2 + 1,h/2 - lengthY/2 + 1)
-			surface.DrawText(ply:GetPlayerName() or "He quited...")
+    surface.SetDrawColor(0, 0, 0, 255 * fade)
+    surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
+end
 
-			surface.SetTextColor(col.r,col.g,col.b,col.a)
-			surface.SetTextPos(w / 2,h/2 - lengthY/2)
-			surface.DrawText(ply:GetPlayerName() or "He quited...")
+--- Draws the countdown shown while the first round waits for players to load in.
+function MODE:DrawWaiting()
+    local startTimer = GetGlobalVar("coop_first_round_timer", 0)
 
-            
-			local col = colSpect2
-			surface.SetFont( "ZB_InterfaceMediumLarge" )
-			surface.SetTextColor(col.r,col.g,col.b,col.a)
-			local lengthX, lengthY = surface.GetTextSize( ply:GetPlayerName() or "He quited..." )
-			surface.SetTextPos(15,h/2 - lengthY/2)
-			surface.DrawText((ply:Name() .. (not ply:Alive() and " - died" or "")) or "He quited...")
+    if ( startTimer <= CurTime() ) then return end
 
-			surface.SetFont( "ZB_InterfaceMediumLarge" )
-			surface.SetTextColor(col.r,col.g,col.b,col.a)
-			local lengthX, lengthY = surface.GetTextSize( ply:Frags() or "He quited..." )
-			surface.SetTextPos(w - lengthX -15,h/2 - lengthY/2)
-			surface.DrawText(ply:Frags() or "He quited...")
-		end
+    draw.SimpleText("WAITING FOR PLAYERS  " .. string.FormattedTime(startTimer - CurTime(), "%02i:%02i"), "ZB_HomicideMediumLarge", ScrW() * 0.5, ScrH() * 0.1, colorAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+end
 
-		function but:DoClick()
-			if ply:IsBot() then chat.AddText(Color(255,0,0), "no, you can't") return end
-			gui.OpenURL("https://steamcommunity.com/profiles/"..ply:SteamID64())
-		end
+--- Draws the chapter card at the start of a map: chapter, map, role and objective.
+function MODE:DrawIntro()
+    if ( zb.ROUND_START + INTRO_TIME < CurTime() or !lply:Alive() ) then return end
 
-		DScrollPanel:AddItem(but)
-	end
+    zb.RemoveFade()
 
-	return true
+    local alpha = 255 * math.Clamp(zb.ROUND_START + INTRO_TIME - 0.5 - CurTime(), 0, 1)
+    local heading, title = GetChapterTitle()
+    local w, h = ScrW(), ScrH()
+
+    draw.SimpleText(heading, "ZB_HomicideMedium", w * 0.5, h * 0.08, WithAlpha(colorAccent, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    draw.SimpleText(title, "ZB_HomicideLarge", w * 0.5, h * 0.13, WithAlpha(color_white, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    draw.SimpleText(game.GetMap(), "ZB_InterfaceSmall", w * 0.5, h * 0.18, WithAlpha(colorDim, alpha * 0.7), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+    local role = lply.role
+    local roleName = role and role.name or "Rebel"
+    local roleColor = role and role.color or colorAccent
+
+    draw.SimpleText("You are " .. roleName, "ZB_HomicideMediumLarge", w * 0.5, h * 0.5, WithAlpha(roleColor, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+    local objective = lply.PlayerClassName == "Gordon" and "Lead the squad to the exit." or "Stay with Freeman and reach the exit."
+
+    draw.SimpleText(objective, "ZB_HomicideMedium", w * 0.5, h * 0.88, WithAlpha(colorDim, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+end
+
+--- Draws a small diamond.
+---@param x number
+---@param y number
+---@param size number
+---@param color Color
+local function DrawDiamond(x, y, size, color)
+    draw.NoTexture()
+    surface.SetDrawColor(color)
+    surface.DrawPoly({
+        {x = x, y = y - size},
+        {x = x + size, y = y},
+        {x = x, y = y + size},
+        {x = x - size, y = y},
+    })
+end
+
+--- Draws the marker pointing to the exit, held at the edge of the screen when the exit is off it.
+function MODE:DrawExitMarker()
+    if ( !exitMarker:GetBool() or !zb.coop.IsSquadAlive(lply) ) then return end
+
+    local exitPos = GetGlobalVector("zb.coop.exitPos", vector_origin)
+
+    if ( exitPos == vector_origin ) then return end
+
+    local eye = EyePos()
+    local angles = EyeAngles()
+    local direction = (exitPos - eye):GetNormalized()
+    local w, h = ScrW(), ScrH()
+    local margin = h * 0.06
+    local screen = exitPos:ToScreen()
+    local x, y = screen.x, screen.y
+    local bOnScreen = direction:Dot(angles:Forward()) > 0 and x > margin and x < w - margin and y > margin and y < h - margin
+
+    if ( !bOnScreen ) then
+        local angle = math.atan2(-direction:Dot(angles:Up()), direction:Dot(angles:Right()))
+
+        x = w * 0.5 + math.cos(angle) * (w * 0.5 - margin)
+        y = h * 0.5 + math.sin(angle) * (h * 0.5 - margin)
+    end
+
+    local metres = math.Round(eye:Distance(exitPos) / UNITS_PER_METRE)
+    local size = math.max(5, math.Round(h * 0.008))
+
+    DrawDiamond(x, y, size + 2, Color(0, 0, 0, 140))
+    DrawDiamond(x, y, size, WithAlpha(colorAccent, 210))
+    draw.SimpleTextOutlined("EXIT  " .. metres .. " m", "ZB_InterfaceSmall", x, y + size + 4, Color(255, 255, 255, 190), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 140))
+end
+
+--- Draws the exit countdown once someone has reached the exit.
+function MODE:DrawExitStatus()
+    local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
+
+    if ( deadline <= 0 or zb.coop.result ) then return end
+
+    local count = GetGlobalInt("zb.coop.exitCount", 0)
+    local text = count .. " at the exit   |   next map in " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%02i:%02i")
+
+    draw.SimpleTextOutlined(text, "ZB_InterfaceMedium", ScrW() * 0.5, ScrH() * 0.04, colorAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, Color(0, 0, 0, 160))
+end
+
+--- Draws what a dead player is waiting for: the exit, or their return to the squad.
+function MODE:DrawDeadStatus()
+    if ( lply:Alive() or zb.coop.result ) then return end
+
+    local text
+
+    if ( lply:GetNW2Bool("zb.coop.reached", false) ) then
+        text = "You made it to the exit. Waiting for the squad."
+    else
+        local respawnAt = lply:GetNW2Float("zb.coop.respawnAt", 0)
+
+        if ( respawnAt <= 0 ) then return end
+
+        local remaining = math.ceil(respawnAt - CurTime())
+
+        text = remaining > 0 and ("Rejoining the squad in " .. remaining) or "Waiting for a squad member to rejoin"
+    end
+
+    draw.SimpleTextOutlined(text, "ZB_HomicideMedium", ScrW() * 0.5, ScrH() * 0.12, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, Color(0, 0, 0, 180))
+end
+
+--- Draws the results of the map that just ended: whether the squad got through, the time, and each player's kills and deaths.
+function MODE:DrawResult()
+    local result = zb.coop.result
+
+    if ( !result ) then return end
+
+    local alpha = math.Clamp((RealTime() - result.receivedAt) * 3, 0, 1)
+    local w, h = ScrW(), ScrH()
+    local panelW = math.min(w * 0.42, 720)
+    local rowH = math.Round(h * 0.034)
+    local headerH = math.Round(h * 0.17)
+    local panelH = headerH + rowH * (#result.players + 2)
+    local x = math.Round((w - panelW) * 0.5)
+    local y = math.Round((h - panelH) * 0.45)
+    local pad = math.Round(panelW * 0.04)
+    local heading, title = GetChapterTitle(result.map)
+
+    surface.SetDrawColor(colorPanel.r, colorPanel.g, colorPanel.b, colorPanel.a * alpha)
+    surface.DrawRect(x, y, panelW, panelH)
+    surface.SetDrawColor(colorAccent.r, colorAccent.g, colorAccent.b, 255 * alpha)
+    surface.DrawRect(x, y, panelW, 3)
+
+    local status = result.bCompleted and "MAP COMPLETE" or "SQUAD LOST"
+    local statusColor = result.bCompleted and colorAccent or Color(224, 100, 100)
+
+    draw.SimpleText(status, "ZB_HomicideMediumLarge", x + pad, y + headerH * 0.28, WithAlpha(statusColor, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    draw.SimpleText(heading .. "  |  " .. title, "ZB_InterfaceMedium", x + pad, y + headerH * 0.55, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+
+    local detail = "Time " .. string.FormattedTime(result.duration, "%02i:%02i")
+
+    if ( result.bCompleted and result.nextMap != "" ) then
+        detail = detail .. "   |   Next: " .. result.nextMap
+    elseif ( !result.bCompleted ) then
+        detail = detail .. "   |   Restarting " .. result.map
+    end
+
+    draw.SimpleText(detail, "ZB_InterfaceSmall", x + pad, y + headerH * 0.8, WithAlpha(colorDim, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+
+    local columnKills = x + panelW - pad - panelW * 0.22
+    local columnDeaths = x + panelW - pad
+    local rowY = y + headerH
+
+    draw.SimpleText("PLAYER", "ZB_InterfaceSmall", x + pad, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    draw.SimpleText("KILLS", "ZB_InterfaceSmall", columnKills, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+    draw.SimpleText("DEATHS", "ZB_InterfaceSmall", columnDeaths, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+
+    for i, entry in ipairs(result.players) do
+        local entryY = rowY + rowH * i
+
+        if ( i % 2 == 0 ) then
+            surface.SetDrawColor(255, 255, 255, 8 * alpha)
+            surface.DrawRect(x, entryY, panelW, rowH)
+        end
+
+        local suffix = (result.bCompleted and !entry.bReached) and "  (left behind)" or ""
+        local nameColor = suffix == "" and color_white or colorDim
+
+        draw.SimpleText(entry.name .. suffix, "ZB_InterfaceMedium", x + pad, entryY + rowH * 0.5, WithAlpha(nameColor, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        draw.SimpleText(tostring(entry.kills), "ZB_InterfaceMedium", columnKills, entryY + rowH * 0.5, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+        draw.SimpleText(tostring(entry.deaths), "ZB_InterfaceMedium", columnDeaths, entryY + rowH * 0.5, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+    end
+end
+
+function MODE:HUDPaint()
+    self:DrawWaiting()
+    self:DrawExitMarker()
+    self:DrawExitStatus()
+    self:DrawDeadStatus()
+    self:DrawIntro()
+    self:DrawResult()
 end
 
 function MODE:RoundStart()
-    if IsValid(hmcdEndMenu) then
+    zb.coop.result = nil
+
+    if ( IsValid(hmcdEndMenu) ) then
         hmcdEndMenu:Remove()
         hmcdEndMenu = nil
     end

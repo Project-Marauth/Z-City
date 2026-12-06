@@ -1,0 +1,353 @@
+--- Project: Resilience squad rules for the Half-Life 2 campaign: dead players rejoin near the squad, the exit starts a countdown that brings everyone along, and each map ends on a results screen.
+zb = zb or {}
+zb.coop = zb.coop or {}
+
+util.AddNetworkString("zb.coop.result")
+
+local respawnTime = CreateConVar("zb_coop_respawn_time", "20", FCVAR_PROTECTED, "Seconds a dead player waits before rejoining the squad in Half-Life 2 CO-OP; 0 turns respawning off", 0, 600)
+local exitTime = CreateConVar("zb_coop_exit_time", "90", FCVAR_PROTECTED, "Seconds the rest of the squad has to reach the exit once the first player gets there in Half-Life 2 CO-OP", 10, 900)
+
+--- Hull of a standing player, used to check that a respawn spot is free.
+zb.coop.HULL_MINS = Vector(-16, -16, 0)
+zb.coop.HULL_MAXS = Vector(16, 16, 72)
+
+--- Distances from the squad member a respawn tries, nearest first.
+zb.coop.RESPAWN_DISTANCES = {80, 140, 200}
+
+--- Most positions kept in the squad's trail, which respawns fall back on when nothing near a squad member is free.
+zb.coop.TRAIL_LENGTH = 60
+
+--- Seconds between two positions recorded in the trail.
+zb.coop.TRAIL_INTERVAL = 1
+
+zb.coop.trail = zb.coop.trail or {}
+zb.coop.nextTrail = zb.coop.nextTrail or 0
+zb.coop.nextExitScan = zb.coop.nextExitScan or 0
+
+--- Clears the squad state for a new map or a restart: counters, the exit countdown, the trail and every player's respawn timer.
+---@realm server
+function zb.coop.Reset()
+    hg.MapCompleted = false
+    zb.coop.trail = {}
+
+    SetGlobalFloat("zb.coop.exitDeadline", 0)
+    SetGlobalInt("zb.coop.exitCount", 0)
+    SetGlobalVector("zb.coop.exitPos", vector_origin)
+
+    for _, ply in player.Iterator() do
+        ply.zbCoopKills = 0
+        ply.zbCoopDeaths = 0
+        ply:SetNW2Bool("zb.coop.reached", false)
+        ply:SetNW2Float("zb.coop.respawnAt", 0)
+    end
+end
+
+--- Returns whether a player-sized hull fits at a position without touching the world or anyone.
+---@realm server
+---@param pos Vector
+---@return boolean
+function zb.coop.IsClear(pos)
+    local start = pos + Vector(0, 0, 4)
+    local tr = util.TraceHull({
+        start = start,
+        endpos = start,
+        mins = zb.coop.HULL_MINS,
+        maxs = zb.coop.HULL_MAXS,
+        mask = MASK_PLAYERSOLID,
+    })
+
+    return !tr.Hit
+end
+
+--- Returns the living squad member a respawn should join: Freeman when he is alive, otherwise anyone on the squad.
+---@realm server
+---@return Player|nil
+function zb.coop.FindAnchor()
+    local fallback
+
+    for _, ply in RandomPairs(player.GetAll()) do
+        if ( !zb.coop.IsSquadAlive(ply) ) then continue end
+
+        if ( ply.PlayerClassName == "Gordon" ) then
+            return ply
+        end
+
+        fallback = fallback or ply
+    end
+
+    return fallback
+end
+
+--- Returns a free spot near a squad member that can be walked to from where they stand, trying behind them first, then the squad's recent trail.
+---@realm server
+---@param anchor Player
+---@return Vector|nil
+function zb.coop.FindSpawnNear(anchor)
+    local character = hg.GetCurrentCharacter(anchor)
+    local origin = IsValid(character) and character:GetPos() or anchor:GetPos()
+    local yaw = anchor:EyeAngles().y + 180
+    local lift = Vector(0, 0, 16)
+    local players = player.GetAll()
+
+    for _, distance in ipairs(zb.coop.RESPAWN_DISTANCES) do
+        for step = 0, 7 do
+            local direction = Angle(0, yaw + step * 45, 0):Forward()
+            local target = origin + direction * distance
+            local path = util.TraceHull({
+                start = origin + lift,
+                endpos = target + lift,
+                mins = zb.coop.HULL_MINS,
+                maxs = zb.coop.HULL_MAXS,
+                mask = MASK_PLAYERSOLID,
+                filter = players,
+            })
+
+            if ( path.Fraction < 1 ) then continue end
+
+            local ground = util.TraceLine({
+                start = target + lift,
+                endpos = target - Vector(0, 0, 96),
+                mask = MASK_PLAYERSOLID,
+                filter = players,
+            })
+
+            if ( ground.Hit and !ground.StartSolid and zb.coop.IsClear(ground.HitPos) ) then
+                return ground.HitPos
+            end
+        end
+    end
+
+    for i = #zb.coop.trail, 1, -1 do
+        local pos = zb.coop.trail[i]
+
+        if ( zb.coop.IsClear(pos) ) then
+            return pos
+        end
+    end
+end
+
+--- Returns the class, role name and role colour a player comes back as: Freeman stays Freeman, medics and grenadiers keep their kit, everyone else returns as this map's rebel or refugee.
+---@realm server
+---@param ply Player
+---@return string class
+---@return table options SetPlayerClass options.
+---@return string role
+---@return Color color
+function zb.coop.GetRespawnClass(ply)
+    local mode = zb.modes and zb.modes.coop
+    local mapData = mode and mode.Maps and mode.Maps[game.GetMap()] or {PlayerEqipment = "rebel"}
+    local equipment = mapData.PlayerEqipment
+    local bRefugee = equipment == "refugee" or equipment == "citizen"
+    local class = bRefugee and "Refugee" or "Rebel"
+    local options = bRefugee and {bNoEquipment = equipment == "citizen"} or {}
+
+    if ( ply.zbCoopLastClass == "Gordon" ) then
+        return "Gordon", {equipment = equipment}, "Freeman", Color(255, 155, 0)
+    end
+
+    if ( ply.subClass == "medic" ) then
+        return class, options, "Medic", Color(190, 0, 0)
+    end
+
+    if ( ply.subClass == "grenadier" ) then
+        return class, options, "Grenadier", Color(190, 90, 0)
+    end
+
+    return class, options, class, Color(255, 155, 0)
+end
+
+--- Brings a dead player back next to the squad with a fresh kit; returns whether it found a squad member and a free spot.
+---@realm server
+---@param ply Player
+---@return boolean bRespawned
+function zb.coop.Respawn(ply)
+    local anchor = zb.coop.FindAnchor()
+
+    if ( !anchor ) then return false end
+
+    local pos = zb.coop.FindSpawnNear(anchor)
+
+    if ( !pos ) then return false end
+
+    local class, options, role, color = zb.coop.GetRespawnClass(ply)
+
+    ply:SetNW2Float("zb.coop.respawnAt", 0)
+    ply:Spawn()
+    ply:SetPos(pos)
+    ply:SetEyeAngles(Angle(0, (anchor:GetPos() - pos):Angle().y, 0))
+
+    timer.Simple(0, function()
+        if ( !IsValid(ply) or !ply:Alive() ) then return end
+
+        ply:SetSuppressPickupNotices(true)
+        ply.noSound = true
+
+        local inventory = ply:GetNetVar("Inventory")
+
+        if ( istable(inventory) ) then
+            inventory["Weapons"] = inventory["Weapons"] or {}
+            inventory["Weapons"]["hg_sling"] = true
+            inventory["Weapons"]["hg_flashlight"] = true
+            ply:SetNetVar("Inventory", inventory)
+        end
+
+        ply:SetPlayerClass(class, options)
+        zb.GiveRole(ply, role, color)
+        ply:Give("weapon_hands_sh")
+        ply:SelectWeapon("weapon_hands_sh")
+
+        timer.Simple(0.1, function()
+            if ( !IsValid(ply) ) then return end
+
+            ply.noSound = false
+            ply:SetSuppressPickupNotices(false)
+        end)
+    end)
+
+    return true
+end
+
+--- Takes a player through the exit: saves what they carry for the next map, takes them out of play and starts the countdown for everyone else if they are the first.
+---@realm server
+---@param ply Player
+---@param map string|nil The map the exit leads to.
+---@param bQuiet boolean|nil Leave out the chat notice, for players brought along when the countdown ends.
+function zb.coop.ReachExit(ply, map, bQuiet)
+    if ( !zb.coop.IsSquadAlive(ply) ) then return end
+
+    if ( IsValid(ply:GetVehicle()) ) then
+        ply:ExitVehicle()
+    end
+
+    if ( hg.CoopPersistence and hg.CoopPersistence.SavePlayerData ) then
+        hg.CoopPersistence.SavePlayerData(ply)
+    end
+
+    ply:SetNW2Bool("zb.coop.reached", true)
+    ply:SetNW2Float("zb.coop.respawnAt", 0)
+    ply:KillSilent()
+
+    hg.MapCompleted = true
+
+    if ( map and map != "" ) then
+        hg.NextMap = map
+    end
+
+    SetGlobalInt("zb.coop.exitCount", GetGlobalInt("zb.coop.exitCount", 0) + 1)
+
+    if ( GetGlobalFloat("zb.coop.exitDeadline", 0) == 0 ) then
+        SetGlobalFloat("zb.coop.exitDeadline", CurTime() + exitTime:GetFloat())
+        PrintMessage(HUD_PRINTTALK, ply:Name() .. " reached the exit. Everyone else has " .. exitTime:GetInt() .. " seconds to follow.")
+    elseif ( !bQuiet ) then
+        PrintMessage(HUD_PRINTTALK, ply:Name() .. " reached the exit.")
+    end
+end
+
+--- Runs every round tick: keeps the exit's position published, records the squad's trail, brings dead players back and closes the exit countdown.
+---@realm server
+function zb.coop.Think()
+    local now = CurTime()
+
+    if ( now >= zb.coop.nextExitScan ) then
+        zb.coop.nextExitScan = now + 1
+
+        local exit = ents.FindByClass("coop_mapend")[1]
+        local exitPos = IsValid(exit) and exit:GetPos() or vector_origin
+
+        if ( GetGlobalVector("zb.coop.exitPos", vector_origin) != exitPos ) then
+            SetGlobalVector("zb.coop.exitPos", exitPos)
+        end
+    end
+
+    if ( now >= zb.coop.nextTrail ) then
+        zb.coop.nextTrail = now + zb.coop.TRAIL_INTERVAL
+
+        for _, ply in player.Iterator() do
+            if ( !zb.coop.IsSquadAlive(ply) or !ply:IsOnGround() or IsValid(ply:GetVehicle()) or IsValid(ply.FakeRagdoll) ) then continue end
+
+            table.insert(zb.coop.trail, ply:GetPos())
+
+            if ( #zb.coop.trail > zb.coop.TRAIL_LENGTH ) then
+                table.remove(zb.coop.trail, 1)
+            end
+        end
+    end
+
+    local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
+
+    if ( deadline > 0 and now >= deadline ) then
+        for _, ply in player.Iterator() do
+            if ( zb.coop.IsSquadAlive(ply) ) then
+                zb.coop.ReachExit(ply, hg.NextMap, true)
+            end
+        end
+
+        return
+    end
+
+    local delay = respawnTime:GetFloat()
+
+    if ( delay <= 0 or zb.ROUND_STATE != 1 ) then return end
+
+    for _, ply in player.Iterator() do
+        if ( ply:Alive() or ply:Team() == TEAM_SPECTATOR or ply:GetNW2Bool("zb.coop.reached", false) ) then continue end
+
+        local respawnAt = ply:GetNW2Float("zb.coop.respawnAt", 0)
+
+        if ( respawnAt == 0 ) then
+            ply:SetNW2Float("zb.coop.respawnAt", now + delay)
+        elseif ( now >= respawnAt ) then
+            zb.coop.Respawn(ply)
+        end
+    end
+end
+
+--- Sends everyone the results of the map that just ended: whether the squad got through, how long it took and each player's kills and deaths.
+---@realm server
+---@param bCompleted boolean
+---@param nextMap string
+---@param duration number Seconds the map took.
+function zb.coop.SendResult(bCompleted, nextMap, duration)
+    local players = {}
+
+    for _, ply in player.Iterator() do
+        if ( ply:Team() != TEAM_SPECTATOR ) then
+            table.insert(players, ply)
+        end
+    end
+
+    table.sort(players, function(a, b)
+        return (a.zbCoopKills or 0) > (b.zbCoopKills or 0)
+    end)
+
+    net.Start("zb.coop.result")
+    net.WriteBool(bCompleted)
+    net.WriteString(game.GetMap())
+    net.WriteString(nextMap or "")
+    net.WriteUInt(math.max(0, math.floor(duration)), 20)
+    net.WriteUInt(math.min(#players, 32), 6)
+
+    for i = 1, math.min(#players, 32) do
+        local ply = players[i]
+
+        net.WriteString(ply:Name())
+        net.WriteUInt(math.Clamp(ply.zbCoopKills or 0, 0, 65535), 16)
+        net.WriteUInt(math.Clamp(ply.zbCoopDeaths or 0, 0, 65535), 16)
+        net.WriteBool(ply:GetNW2Bool("zb.coop.reached", false))
+    end
+
+    net.Broadcast()
+end
+
+hook.Add("PlayerDeath", "zb.coop.Stats", function(victim)
+    if ( CurrentRound().name != "coop" or !IsValid(victim) ) then return end
+
+    victim.zbCoopDeaths = (victim.zbCoopDeaths or 0) + 1
+    victim.zbCoopLastClass = victim.PlayerClassName
+end)
+
+hook.Add("OnNPCKilled", "zb.coop.Stats", function(_, attacker)
+    if ( CurrentRound().name != "coop" or !IsValid(attacker) or !attacker:IsPlayer() ) then return end
+
+    attacker.zbCoopKills = (attacker.zbCoopKills or 0) + 1
+end)

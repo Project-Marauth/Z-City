@@ -193,6 +193,8 @@ function MODE:Intermission()
         ply:SetupTeam(0)
     end
 
+    zb.coop.Reset()
+
     net.Start("coop_start")
     net.Broadcast()
 end
@@ -209,10 +211,10 @@ function MODE:ShouldRoundEnd()
 
     local lives = 0
 
-    for _,ply in player.Iterator() do
-        if not ply:Alive() then continue end
-        if ply.PlayerClassName == "Combine" or ply.PlayerClassName == "Metrocop" or ply.PlayerClassName == "headcrabzombie" then continue end
-        lives = lives + 1
+    for _, ply in player.Iterator() do
+        if ( zb.coop.IsSquadAlive(ply) ) then
+            lives = lives + 1
+        end
     end
 
 
@@ -471,15 +473,18 @@ function MODE:GiveDefaultEquipment(ply, playerClass, hasGordon, medicCount, maxM
     return wasGordon, wasMedic, wasGrenadier
 end
 
-util.AddNetworkString("coop_roundend")
 function MODE:EndRound()
+    local bCompleted = hg.MapCompleted == true
+    local nextMap = bCompleted and hg.NextMap or game.GetMap()
+    local duration = CurTime() - (zb.ROUND_START or CurTime())
+
     timer.Simple(2, function()
-        net.Start("coop_roundend")
-        net.Broadcast()
+        zb.coop.SendResult(bCompleted, nextMap, duration)
     end)
 end
 
 function MODE:RoundThink()
+    zb.coop.Think()
 end
 
 function MODE:CanSpawn()
