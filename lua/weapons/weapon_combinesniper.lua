@@ -226,7 +226,14 @@ end
 
 if CLIENT then
 	local LASER_MATERIAL = Material("effects/bluelaser1")
-	local LASER_HALO_MATERIAL = Material("sprites/light_glow03")
+	local LASER_HALO_MATERIAL = CreateMaterial("zcity_combinesniper_halo", "UnlitGeneric", {
+		["$basetexture"] = "sprites/light_glow03",
+		["$additive"] = 1,
+		["$vertexcolor"] = 1,
+		["$vertexalpha"] = 1,
+		["$ignorez"] = 1,
+		["$nocull"] = 1,
+	})
 	local LASER_RED, LASER_GREEN, LASER_BLUE = 0, 100, 255
 	local LASER_WIDTH = 1
 	local LASER_HALO_SCALE = 4
