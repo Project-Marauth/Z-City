@@ -3,6 +3,7 @@ MODE.name = "rogue"
 MODE.PrintName = "Rogue Unit"
 
 MODE.OverideSpawnPos = true
+MODE.randomSpawns = true
 MODE.LootSpawn = false
 MODE.ForBigMaps = false
 MODE.Chance = 0.05
@@ -252,7 +253,7 @@ function MODE:GiveEquipment()
     end
 end
 
---- Spawns the whole squad at random spawns.
+--- Unused while every squad member spawns alone at a random spot; kept for the round system, which calls it.
 ---@realm server
 ---@return table, table
 function MODE:GetTeamSpawn()
