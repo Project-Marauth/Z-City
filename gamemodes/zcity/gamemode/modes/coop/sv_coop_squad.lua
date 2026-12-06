@@ -21,6 +21,9 @@ zb.coop.HIDDEN_MAX = 900
 --- Most hiding spots a respawn checks against the squad's sight before giving up on them.
 zb.coop.HIDDEN_TRIES = 40
 
+--- Farthest a hiding spot can be from where the squad has been, so a respawn never lands past a door or gate the squad has not opened yet.
+zb.coop.TRAIL_REACH = 350
+
 --- Spots further from a squad member than this never count as seen by them.
 zb.coop.SIGHT_RANGE = 3000
 
@@ -133,7 +136,28 @@ function zb.coop.IsSeenBySquad(pos)
     return false
 end
 
---- Returns a free hiding spot on the navigation mesh that can be walked to from a position and that no squad member can see, nearest first; nothing when the map has no navigation mesh.
+--- Returns whether a position lies close to where the squad stands or has recently been.
+---@realm server
+---@param pos Vector
+---@param origin Vector Where the squad member the respawn joins stands.
+---@return boolean
+function zb.coop.IsNearTrail(pos, origin)
+    local reachSqr = zb.coop.TRAIL_REACH * zb.coop.TRAIL_REACH
+
+    if ( pos:DistToSqr(origin) <= reachSqr ) then
+        return true
+    end
+
+    for _, point in ipairs(zb.coop.trail) do
+        if ( pos:DistToSqr(point) <= reachSqr ) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Returns a free hiding spot on the navigation mesh near where the squad has been that no squad member can see, nearest first; nothing when the map has no navigation mesh.
 ---@realm server
 ---@param origin Vector
 ---@return Vector|nil
@@ -159,7 +183,7 @@ function zb.coop.FindHiddenNavSpot(origin)
     for _, spot in ipairs(candidates) do
         local distSqr = spot:DistToSqr(origin)
 
-        if ( distSqr >= minSqr and distSqr <= maxSqr and math.abs(spot.z - origin.z) < 160 ) then
+        if ( distSqr >= minSqr and distSqr <= maxSqr and math.abs(spot.z - origin.z) < 160 and zb.coop.IsNearTrail(spot, origin) ) then
             table.insert(usable, {pos = spot, distSqr = distSqr})
         end
     end
