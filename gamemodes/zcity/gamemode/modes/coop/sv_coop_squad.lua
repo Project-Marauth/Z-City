@@ -37,6 +37,7 @@ function zb.coop.Reset()
     SetGlobalFloat("zb.coop.exitDeadline", 0)
     SetGlobalInt("zb.coop.exitCount", 0)
     SetGlobalVector("zb.coop.exitPos", vector_origin)
+    zb.coop.SetFreemanVehicle(nil)
 
     for _, ply in player.Iterator() do
         ply.zbCoopKills = 0
@@ -158,6 +159,30 @@ function zb.coop.GetRespawnClass(ply)
     end
 
     return class, options, class, Color(255, 155, 0)
+end
+
+--- Names of the campaign's vehicles by model, as Freeman's marker shows them.
+---@type table<string, string>
+zb.coop.VEHICLE_NAMES = {
+    ["models/buggy.mdl"] = "JEEP",
+    ["models/airboat.mdl"] = "AIRBOAT",
+    ["models/vehicle.mdl"] = "JALOPY",
+}
+
+--- Remembers the vehicle Freeman last drove, so he gets a marker back to it once he leaves it behind; nil forgets it.
+---@realm server
+---@param vehicle Entity|nil
+function zb.coop.SetFreemanVehicle(vehicle)
+    zb.coop.freemanVehicle = vehicle
+
+    SetGlobalEntity("zb.coop.vehicle", IsValid(vehicle) and vehicle or NULL)
+    SetGlobalString("zb.coop.vehicleName", IsValid(vehicle) and (zb.coop.VEHICLE_NAMES[string.lower(vehicle:GetModel() or "")] or "VEHICLE") or "")
+
+    if ( IsValid(vehicle) ) then
+        SetGlobalVector("zb.coop.vehiclePos", vehicle:GetPos() + Vector(0, 0, 60))
+    else
+        SetGlobalVector("zb.coop.vehiclePos", vector_origin)
+    end
 end
 
 --- Returns how well a player is doing from 0 (about to go down) to 1 (unhurt), taking the worst of their health, blood and consciousness, so Freeman can see who needs help.
@@ -323,6 +348,14 @@ function zb.coop.Think()
 
         SetGlobalEntity("zb.coop.freeman", freeman or NULL)
 
+        local vehicle = zb.coop.freemanVehicle
+
+        if ( IsValid(vehicle) ) then
+            SetGlobalVector("zb.coop.vehiclePos", vehicle:GetPos() + Vector(0, 0, 60))
+        elseif ( vehicle != nil ) then
+            zb.coop.SetFreemanVehicle(nil)
+        end
+
         for _, ply in player.Iterator() do
             if ( !zb.coop.IsSquadAlive(ply) ) then continue end
 
@@ -439,4 +472,12 @@ hook.Add("OnNPCKilled", "zb.coop.Stats", function(_, attacker)
     if ( CurrentRound().name != "coop" or !IsValid(attacker) or !attacker:IsPlayer() ) then return end
 
     attacker.zbCoopKills = (attacker.zbCoopKills or 0) + 1
+end)
+
+hook.Add("PlayerEnteredVehicle", "zb.coop.FreemanVehicle", function(ply, vehicle)
+    if ( CurrentRound().name != "coop" or ply.PlayerClassName != "Gordon" or !IsValid(vehicle) ) then return end
+
+    if ( zb.coop.VEHICLE_NAMES[string.lower(vehicle:GetModel() or "")] ) then
+        zb.coop.SetFreemanVehicle(vehicle)
+    end
 end)

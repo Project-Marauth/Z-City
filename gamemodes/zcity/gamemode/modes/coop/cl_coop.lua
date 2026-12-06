@@ -55,6 +55,8 @@ local UNITS_PER_METRE = 52.49
 --- Chapter numbers as words, for the chapter card.
 local NUMBER_WORDS = {"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN"}
 
+local vehicleMarker = CreateClientConVar("zb_coop_vehicle_marker", "1", true, false, "As Freeman in Half-Life 2 CO-OP, show the marker back to a vehicle you left behind", 0, 1)
+
 local freemanMarker = CreateClientConVar("zb_coop_freeman_marker", "1", true, false, "Show the marker over Freeman in Half-Life 2 CO-OP", 0, 1)
 
 local squadHalos = CreateClientConVar("zb_coop_squad_halos", "1", true, false, "As Freeman in Half-Life 2 CO-OP, outline the squad in colours that show how hurt they are", 0, 1)
@@ -484,6 +486,18 @@ local function DrawChevron(x, y, size, color)
     })
 end
 
+--- Draws a small square.
+---@param x number
+---@param y number
+---@param size number
+---@param color Color
+local function DrawSquare(x, y, size, color)
+    local half = math.Round(size * 0.8)
+
+    surface.SetDrawColor(color)
+    surface.DrawRect(x - half, y - half, half * 2, half * 2)
+end
+
 --- Draws a quiet marker on a point in the world with its name and distance, held at the edge of the screen when the point is off it, and faded out while the picture is framed.
 ---@param pos Vector
 ---@param label string
@@ -551,6 +565,24 @@ function MODE:DrawFreemanMarker()
     if ( pos == vector_origin or pos:DistToSqr(EyePos()) < 150 * 150 ) then return end
 
     DrawWorldMarker(pos, "FREEMAN", DrawChevron, WithAlpha(colorFreeman, 220))
+end
+
+--- Draws a marker back to the vehicle Freeman last drove, for Freeman only, once he has left it more than a few metres behind.
+function MODE:DrawVehicleMarker()
+    if ( !vehicleMarker:GetBool() or !IsValid(lply) or !lply:Alive() or lply.PlayerClassName != "Gordon" or lply:InVehicle() ) then return end
+
+    local vehicle = GetGlobalEntity("zb.coop.vehicle")
+    local pos
+
+    if ( IsValid(vehicle) and !vehicle:IsDormant() ) then
+        pos = vehicle:GetPos() + Vector(0, 0, 60)
+    else
+        pos = GetGlobalVector("zb.coop.vehiclePos", vector_origin)
+    end
+
+    if ( pos == vector_origin or pos:DistToSqr(EyePos()) < 400 * 400 ) then return end
+
+    DrawWorldMarker(pos, GetGlobalString("zb.coop.vehicleName", "VEHICLE"), DrawSquare, WithAlpha(colorFreeman, 220))
 end
 
 --- Draws the exit countdown once someone has reached the exit.
@@ -669,6 +701,7 @@ function MODE:HUDPaint()
     self:DrawWaiting()
     self:DrawExitMarker()
     self:DrawFreemanMarker()
+    self:DrawVehicleMarker()
     self:DrawExitStatus()
     self:DrawDeadStatus()
     self:DrawIntro()
