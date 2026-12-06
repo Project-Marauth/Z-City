@@ -1,4 +1,4 @@
---- Project: Resilience: gives maps with only a handful of player spawns a spread of spawn points generated from their navmesh, so rounds do not start with everyone in one room.
+--- Project: Resilience: spreads players across the map, both on maps with only a handful of spawns and, in Homicide-like modes, on every map with a navmesh.
 zb = zb or {}
 zb.resilience = zb.resilience or {}
 
@@ -13,6 +13,21 @@ zb.resilience.MIN_SPAWN_AREA_SIZE = 40
 
 --- Height above the navmesh at which a generated spawn sits.
 zb.resilience.SPAWN_HEIGHT = 8
+
+--- How many spread-out positions Homicide-like modes pick player spawns from.
+zb.resilience.SPREAD_SPAWNS = 48
+
+--- Modes where every player spawns alone somewhere on the map rather than near the map's own spawns, keyed by mode name.
+---@type table<string, boolean>
+zb.resilience.spreadSpawnModes = {
+    hmcd = true,
+    fear = true,
+    rogue = true,
+}
+
+--- Spread-out spawn positions for this map, built from its navmesh when the map loads.
+---@type Vector[]
+zb.resilience.spreadSpawns = zb.resilience.spreadSpawns or {}
 
 --- Entity classes counted as the map's own player spawns.
 ---@type string[]
@@ -136,6 +151,53 @@ function zb.resilience.GenerateSpawnPoints()
     return #points
 end
 
+--- Builds the spread-out spawn positions Homicide-like modes use on this map, leaving the list empty when the map has no navmesh.
+---@realm server
+function zb.resilience.BuildSpreadSpawns()
+    zb.resilience.spreadSpawns = {}
+
+    if ( !navmesh.IsLoaded() ) then return end
+
+    local areas = zb.resilience.GetSpawnableAreas()
+
+    if ( #areas == 0 ) then return end
+
+    local lift = Vector(0, 0, zb.resilience.SPAWN_HEIGHT)
+
+    for _, area in ipairs(zb.resilience.PickSpreadAreas(areas, zb.resilience.SPREAD_SPAWNS)) do
+        table.insert(zb.resilience.spreadSpawns, area:GetCenter() + lift)
+    end
+end
+
+--- Returns whether the current round spawns every player alone somewhere on the map.
+---@realm server
+---@return boolean
+function zb.resilience.UsesSpreadSpawns()
+    local mode = CurrentRound and CurrentRound()
+
+    return mode != nil and zb.resilience.spreadSpawnModes[mode.name] == true and #zb.resilience.spreadSpawns > 0
+end
+
+--- Makes Z-City's random spawn pick from the spread-out positions during Homicide-like rounds, still choosing the one furthest from everyone.
+---@realm server
+function zb.resilience.HookRandomSpawn()
+    local baseGetRandomSpawn = zb.resilience.baseGetRandomSpawn or zb.GetRandomSpawn
+
+    if ( !baseGetRandomSpawn ) then return end
+
+    zb.resilience.baseGetRandomSpawn = baseGetRandomSpawn
+
+    function zb:GetRandomSpawn(target, spawns)
+        if ( (!spawns or table.IsEmpty(spawns)) and zb.resilience.UsesSpreadSpawns() ) then
+            return baseGetRandomSpawn(self, target, zb.resilience.spreadSpawns)
+        end
+
+        return baseGetRandomSpawn(self, target, spawns)
+    end
+end
+
 hook.Add("InitPostEntity", "zb.resilience.GenerateSpawnPoints", function()
     zb.resilience.GenerateSpawnPoints()
+    zb.resilience.BuildSpreadSpawns()
+    zb.resilience.HookRandomSpawn()
 end)
