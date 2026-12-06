@@ -53,10 +53,17 @@ local function addModeHook( MODE, hookName, func )
 	end )
 end
 
-local function InitMode()
+-- Which mode each mode file or folder defined last time, so a Lua refresh can run the file over the mode's live table and keep the round in progress.
+zb.modeSources = zb.modeSources or {}
+
+local function InitMode(source)
 	if table.IsEmpty(MODE) then return end
 
 	local name = MODE.name
+
+	if source then
+		zb.modeSources[source] = name
+	end
 	local saved = zb.modes[name] and zb.modes[name].saved or {} -- saved table is used for saving data between hotloads
 
 	if MODE.base then
@@ -141,16 +148,18 @@ local function LoadModes()
 	end
 
 	for _, v in ipairs(files) do
-		MODE = {}
-		IncluderFunc(directory .. "/" .. v)
-		InitMode()
+		local source = directory .. "/" .. v
+		MODE = zb.modes[zb.modeSources[source] or ""] or {}
+		IncluderFunc(source)
+		InitMode(source)
 		MODE = nil
 	end
 
 	for _, v in ipairs(folders) do
-		MODE = {}
-		LoadFromDir(directory .. "/" .. v)
-		InitMode()
+		local source = directory .. "/" .. v
+		MODE = zb.modes[zb.modeSources[source] or ""] or {}
+		LoadFromDir(source)
+		InitMode(source)
 		MODE = nil
 	end
 

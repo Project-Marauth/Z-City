@@ -10,7 +10,7 @@ function CurrentRound()
 	return zb.modes[zb.CROUND]
 end
 
-zb.ROUND_STATE = 0
+zb.ROUND_STATE = zb.ROUND_STATE or 0
 --0 = players can join, 1 = round is active, 2 = endround
 local vecZero = Vector(0.2, 0.2, 0.2)
 local vecFull = Vector(1, 1, 1)
@@ -431,8 +431,8 @@ local colSpect2 = Color(85,85,85,255)
 local colorBG = Color(55,55,55,255)
 local colorBGBlacky = Color(40,40,40,255)
 
-hg.muteall = false
-hg.mutespect = false
+hg.muteall = hg.muteall or false
+hg.mutespect = hg.mutespect or false
 
 local function OpenPlayerSoundSettings(selfa, ply)
 	local Menu = DermaMenu()

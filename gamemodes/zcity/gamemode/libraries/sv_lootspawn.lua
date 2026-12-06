@@ -172,7 +172,7 @@ hg.props = {
 	["models/props_interiors/VendingMachineSoda01a_door.mdl"] = true,
 }
 
-hg.loot_boxes = {}
+hg.loot_boxes = hg.loot_boxes or {}
 
 for name, tbl in pairs(loot_boxes) do
 	hg.loot_boxes[string.lower(name)] = tbl

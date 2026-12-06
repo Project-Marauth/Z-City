@@ -8,7 +8,7 @@ util.AddNetworkString("ZB_RockTheVote_end")
 zb = zb or {}
 local cooldown = {}
 local votes = {}
-zb.votestarted = false
+zb.votestarted = zb.votestarted or false
 local playervote = {}
 
 local mappull = {}
