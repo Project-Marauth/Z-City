@@ -90,6 +90,22 @@ function zb.coop.GetChapter(map)
     end
 end
 
+--- Returns whether a map opens its chapter, or lies outside the campaign's chapters, so it gets the full chapter card rather than a caption.
+---@realm shared
+---@param map string|nil Map name, the current map when left out.
+---@return boolean
+function zb.coop.IsChapterStart(map)
+    map = map or game.GetMap()
+
+    for _, chapter in ipairs(zb.coop.CHAPTERS) do
+        if ( table.HasValue(chapter.maps, map) ) then
+            return chapter.maps[1] == map
+        end
+    end
+
+    return true
+end
+
 --- Returns whether a player is alive on the squad's side: not a taken-over enemy and not already through the exit.
 ---@realm shared
 ---@param ply Player

@@ -62,9 +62,9 @@ local SOUNDS = {
     transition = "ambient/levels/labs/teleport_preblast_suckin1.wav",
 }
 
---- Sounds of the opening, by seconds into the round: a low hit as the title lands and a gust as the picture comes up.
+--- Sounds of the opening, by seconds into the round: a low hit as a chapter's title lands and a gust as the picture comes up.
 local INTRO_CUES = {
-    {at = 1.6, sound = SOUNDS.titleHit, volume = 0.55},
+    {at = 1.6, sound = SOUNDS.titleHit, volume = 0.55, bChapterOnly = true},
     {at = INTRO.blackFrom, sound = SOUNDS.pictureUp, volume = 0.3},
 }
 
@@ -138,7 +138,7 @@ local function PlayIntroCues(now)
 
         cuesPlayed[index] = true
 
-        if ( now < cue.at + 1 ) then
+        if ( now < cue.at + 1 and (!cue.bChapterOnly or zb.coop.IsChapterStart()) ) then
             PlayCue(cue.sound, cue.volume)
         end
     end
@@ -464,20 +464,40 @@ function MODE:DrawWaiting()
     DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(true), colorAmber, Scale(6))
 end
 
---- Draws the chapter card of the opening: the chapter set wide over black, the map beneath it, then the player's part in the bottom bar as the picture comes up.
-function MODE:DrawIntro()
-    local now = GetCinematic().intro
+local castRound
 
-    PlayIntroCues(now)
+--- Returns the squad's names as an opening credit, shown on the first opening a player sees each session; nil on every later one or with nobody else to credit.
+---@return string|nil
+local function GetCastLine()
+    if ( castRound and castRound != zb.ROUND_START ) then return end
 
-    if ( now > INTRO.roleTo or zb.coop.result ) then return end
+    local names = {}
 
-    if ( now < INTRO.blackTo ) then
-        zb.RemoveFade()
+    for _, ply in player.Iterator() do
+        if ( ply:Team() != TEAM_SPECTATOR and !zb.coop.ENEMY_CLASSES[ply.PlayerClassName] ) then
+            table.insert(names, string.upper(ply:Name()))
+        end
     end
 
+    if ( #names < 2 ) then return end
+
+    castRound = zb.ROUND_START
+
+    local shown = math.min(#names, 5)
+    local line = table.concat(names, ",  ", 1, shown - 1)
+
+    if ( #names > shown ) then
+        return "WITH  " .. line .. ",  " .. names[shown] .. "  AND " .. (#names - shown) .. " MORE"
+    end
+
+    return "WITH  " .. line .. "  AND  " .. names[shown]
+end
+
+--- Draws the full chapter card over black: the chapter, its name set wide with a rule growing under it, the map, and the squad credited on the first opening of the session.
+---@param now number Seconds since the round started.
+---@param out number Fades the card out, from 1 down to 0.
+local function DrawChapterCard(now, out)
     local w, h = ScrW(), ScrH()
-    local out = 1 - Ramp(now, INTRO.titleOutFrom, INTRO.titleOutTo)
     local heading, title = GetChapterTitle()
     local centreY = h * 0.47
 
@@ -508,8 +528,56 @@ function MODE:DrawIntro()
 
     DrawTracked(string.upper(game.GetMap()), "ZB_CoopCine.Small", w * 0.5, centreY + Scale(70), WithAlpha(colorAsh, mapAlpha), Scale(5))
 
+    local cast = GetCastLine()
+
+    if ( cast ) then
+        DrawTracked(cast, "ZB_CoopCine.Small", w * 0.5, centreY + Scale(118), WithAlpha(colorInk, 190 * Ramp(now, 4, 5.2) * out), Scale(4))
+    end
+end
+
+--- Draws the quiet caption a map gets when it carries on a chapter: the chapter's name and the map in the lower left of the picture, with the squad credited on the first opening of the session.
+---@param now number Seconds since the round started.
+local function DrawLocationCaption(now)
+    local alpha = Ramp(now, 3.5, 4.7) * (1 - Ramp(now, INTRO.roleTo - 1, INTRO.roleTo))
+
+    if ( alpha <= 0 ) then return end
+
+    local h = ScrH()
+    local x = math.Round(ScrW() * 0.06)
+    local y = h - GetBarHeight() - Scale(78)
+    local _, title = GetChapterTitle()
+
+    DrawTracked(title, "ZB_CoopCine.Label", x, y, WithAlpha(colorAmber, 255 * alpha), Scale(7), TEXT_ALIGN_LEFT)
+    DrawTracked(string.upper(game.GetMap()), "ZB_CoopCine.Small", x, y + Scale(26), WithAlpha(colorAsh, 210 * alpha), Scale(4), TEXT_ALIGN_LEFT)
+
+    local cast = GetCastLine()
+
+    if ( cast ) then
+        DrawTracked(cast, "ZB_CoopCine.Small", x, y + Scale(50), WithAlpha(colorInk, 190 * alpha), Scale(3), TEXT_ALIGN_LEFT)
+    end
+end
+
+--- Draws the opening: the full chapter card when the map opens a chapter or a quiet caption when it carries one on, then the player's part in the bottom bar as the picture comes up.
+function MODE:DrawIntro()
+    local now = GetCinematic().intro
+
+    PlayIntroCues(now)
+
+    if ( now > INTRO.roleTo or zb.coop.result ) then return end
+
+    if ( now < INTRO.blackTo ) then
+        zb.RemoveFade()
+    end
+
+    if ( zb.coop.IsChapterStart() ) then
+        DrawChapterCard(now, 1 - Ramp(now, INTRO.titleOutFrom, INTRO.titleOutTo))
+    else
+        DrawLocationCaption(now)
+    end
+
     if ( !IsValid(lply) or !lply:Alive() ) then return end
 
+    local w = ScrW()
     local roleAlpha = 255 * Ramp(now, INTRO.roleFrom, INTRO.roleFrom + 1) * (1 - Ramp(now, INTRO.roleTo - 1, INTRO.roleTo))
 
     if ( roleAlpha <= 0 ) then return end
