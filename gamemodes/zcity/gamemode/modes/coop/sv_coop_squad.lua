@@ -265,6 +265,8 @@ function zb.coop.ReachExit(ply, map, bQuiet)
         hg.CoopPersistence.SavePlayerData(ply)
     end
 
+    print(string.format("[Resilience] %s reached the exit to %s at %s, %d seconds into the round%s.", ply:Name(), tostring(map), tostring(ply:GetPos()), math.floor(CurTime() - (zb.ROUND_START or CurTime())), bQuiet and " (countdown ended)" or ""))
+
     ply:SetNW2Bool("zb.coop.reached", true)
     ply:SetNW2Float("zb.coop.respawnAt", 0)
     ply:KillSilent()
