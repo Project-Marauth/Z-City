@@ -14,6 +14,19 @@ zb.coop.HULL_MAXS = Vector(16, 16, 72)
 --- Distances from the squad member a respawn tries, nearest first.
 zb.coop.RESPAWN_DISTANCES = {80, 140, 200}
 
+--- Nearest and farthest a respawn looks for a hiding spot on the navigation mesh, measured from the squad member it joins.
+zb.coop.HIDDEN_MIN = 160
+zb.coop.HIDDEN_MAX = 900
+
+--- Most hiding spots a respawn checks against the squad's sight before giving up on them.
+zb.coop.HIDDEN_TRIES = 40
+
+--- Spots further from a squad member than this never count as seen by them.
+zb.coop.SIGHT_RANGE = 3000
+
+--- How far off a squad member's aim a spot can be and still count as in front of them, as the cosine of the angle.
+zb.coop.SIGHT_CONE = 0.35
+
 --- Most positions kept in the squad's trail, which respawns fall back on when nothing near a squad member is free.
 zb.coop.TRAIL_LENGTH = 60
 
@@ -83,16 +96,102 @@ function zb.coop.FindAnchor()
     return fallback
 end
 
---- Returns a free spot near a squad member that can be walked to from where they stand, trying behind them first, then the squad's recent trail.
+--- Returns whether any living squad member could see a standing player at a position: it lies in front of them, within sight range and with nothing between their eyes and its body or head.
+---@realm server
+---@param pos Vector
+---@return boolean
+function zb.coop.IsSeenBySquad(pos)
+    local body = pos + Vector(0, 0, 36)
+    local head = pos + Vector(0, 0, 64)
+
+    for _, ply in player.Iterator() do
+        if ( !zb.coop.IsSquadAlive(ply) ) then continue end
+
+        local eye = ply:EyePos()
+        local toBody = body - eye
+
+        if ( toBody:LengthSqr() > zb.coop.SIGHT_RANGE * zb.coop.SIGHT_RANGE ) then continue end
+        if ( ply:GetAimVector():Dot(toBody:GetNormalized()) < zb.coop.SIGHT_CONE ) then continue end
+
+        local character = hg.GetCurrentCharacter(ply)
+        local filter = {ply, character}
+
+        for _, target in ipairs({body, head}) do
+            local tr = util.TraceLine({
+                start = eye,
+                endpos = target,
+                mask = MASK_VISIBLE,
+                filter = filter,
+            })
+
+            if ( !tr.Hit ) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- Returns a free hiding spot on the navigation mesh that can be walked to from a position and that no squad member can see, nearest first; nothing when the map has no navigation mesh.
+---@realm server
+---@param origin Vector
+---@return Vector|nil
+function zb.coop.FindHiddenNavSpot(origin)
+    if ( !navmesh.IsLoaded() ) then return end
+
+    local candidates = {}
+
+    for _, area in ipairs(navmesh.Find(origin, zb.coop.HIDDEN_MAX, 72, 72)) do
+        for _, spot in ipairs(area:GetHidingSpots()) do
+            table.insert(candidates, spot)
+        end
+
+        if ( area:GetSizeX() >= 48 and area:GetSizeY() >= 48 ) then
+            table.insert(candidates, area:GetCenter())
+        end
+    end
+
+    local minSqr = zb.coop.HIDDEN_MIN * zb.coop.HIDDEN_MIN
+    local maxSqr = zb.coop.HIDDEN_MAX * zb.coop.HIDDEN_MAX
+    local usable = {}
+
+    for _, spot in ipairs(candidates) do
+        local distSqr = spot:DistToSqr(origin)
+
+        if ( distSqr >= minSqr and distSqr <= maxSqr and math.abs(spot.z - origin.z) < 160 ) then
+            table.insert(usable, {pos = spot, distSqr = distSqr})
+        end
+    end
+
+    table.SortByMember(usable, "distSqr", true)
+
+    for i = 1, math.min(#usable, zb.coop.HIDDEN_TRIES) do
+        local pos = usable[i].pos
+
+        if ( zb.coop.IsClear(pos) and !zb.coop.IsSeenBySquad(pos) ) then
+            return pos
+        end
+    end
+end
+
+--- Returns a free spot near a squad member to bring a player back at, out of the squad's sight where it can: a hiding spot on the navigation mesh, then a spot around them that can be walked to, then the squad's recent trail, and only then a spot someone can see.
 ---@realm server
 ---@param anchor Player
 ---@return Vector|nil
 function zb.coop.FindSpawnNear(anchor)
     local character = hg.GetCurrentCharacter(anchor)
     local origin = IsValid(character) and character:GetPos() or anchor:GetPos()
+    local hidden = zb.coop.FindHiddenNavSpot(origin)
+
+    if ( hidden ) then
+        return hidden
+    end
+
     local yaw = anchor:EyeAngles().y + 180
     local lift = Vector(0, 0, 16)
     local players = player.GetAll()
+    local fallback
 
     for _, distance in ipairs(zb.coop.RESPAWN_DISTANCES) do
         for step = 0, 7 do
@@ -116,19 +215,29 @@ function zb.coop.FindSpawnNear(anchor)
                 filter = players,
             })
 
-            if ( ground.Hit and !ground.StartSolid and zb.coop.IsClear(ground.HitPos) ) then
+            if ( !ground.Hit or ground.StartSolid or !zb.coop.IsClear(ground.HitPos) ) then continue end
+
+            if ( !zb.coop.IsSeenBySquad(ground.HitPos) ) then
                 return ground.HitPos
             end
+
+            fallback = fallback or ground.HitPos
         end
     end
 
     for i = #zb.coop.trail, 1, -1 do
         local pos = zb.coop.trail[i]
 
-        if ( zb.coop.IsClear(pos) ) then
+        if ( !zb.coop.IsClear(pos) ) then continue end
+
+        if ( !zb.coop.IsSeenBySquad(pos) ) then
             return pos
         end
+
+        fallback = fallback or pos
     end
+
+    return fallback
 end
 
 --- Returns the class, role name and role colour a player comes back as: Freeman stays Freeman, medics and grenadiers keep their kit, everyone else returns as this map's rebel or refugee.
