@@ -203,12 +203,49 @@ local function GetFrameTargets()
 	return frameTargets
 end
 
+local controllableCache = {}
+local nextControllableScan = 0
+
+--- NPCs the local player can take over right now, outlined like living players while spectating.
+local function CollectControllableNPCs()
+	local lply = LocalPlayer()
+	local list = {}
+
+	if not cv_enabled:GetBool() or not IsValid(lply) or lply:Alive() then return list end
+	if not lply:GetNWBool("ZB_CanPossessNPCs", false) then return list end
+
+	if nextControllableScan < CurTime() then
+		nextControllableScan = CurTime() + 0.5
+		controllableCache = {}
+
+		for _, ent in ents.Iterator() do
+			if ent:IsNPC() and ent:GetNWBool("ZB_Controllable", false) then
+				controllableCache[#controllableCache + 1] = ent
+			end
+		end
+	end
+
+	for _, ent in ipairs(controllableCache) do
+		if IsValid(ent) and not ent:IsDormant() and not ent:GetNoDraw() and ent:GetNWBool("ZB_Controllable", false) then
+			list[#list + 1] = ent
+		end
+	end
+
+	return list
+end
+
 --\\ Halos
 hook.Add("PreDrawHalos", "ZB_PlayerHalos", function()
 	local targets = GetFrameTargets()
-	if #targets == 0 then return end
+	local npcs = CollectControllableNPCs()
+	if #targets == 0 and #npcs == 0 then return end
 
 	local groups = {}
+
+	if #npcs > 0 then
+		local key = COLOR_ALIVE.r .. "_" .. COLOR_ALIVE.g .. "_" .. COLOR_ALIVE.b
+		groups[key] = {color = COLOR_ALIVE, ents = npcs}
+	end
 
 	for _, t in ipairs(targets) do
 		local c = t.color

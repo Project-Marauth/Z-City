@@ -536,6 +536,41 @@ local function GetNPCWeapon(npc)
     return nil
 end
 
+--- Whether a dead player may take over this NPC with the use key in the current co-op settings.
+---@param npc Entity
+---@return boolean
+local function IsControllableNPC(npc)
+    local npcClass = npc:GetClass()
+    if friendlyNPCClasses[npcClass] then return true end
+
+    return coop_rts_cmb:GetBool() and combineNPCClasses[npcClass] == true
+end
+
+--- Whether a player still has NPC takeovers left this co-op round.
+---@param ply Player
+---@return boolean
+local function HasPossessesLeft(ply)
+    return ply:IsAdmin() or (ply.RTSUses or 0) < zb_coop_maxpossesses:GetInt()
+end
+
+--- Marks controllable NPCs and players who can still take one over, so clients can outline them like players.
+local function UpdateControllableFlags()
+    local round = CurrentRound()
+    local bCoop = istable(round) and round.name == "coop" and coop_rts:GetBool()
+
+    for _, ply in player.Iterator() do
+        ply:SetNWBool("ZB_CanPossessNPCs", bCoop and HasPossessesLeft(ply))
+    end
+
+    for _, ent in ents.Iterator() do
+        if ent:IsNPC() then
+            ent:SetNWBool("ZB_Controllable", bCoop and IsControllableNPC(ent))
+        end
+    end
+end
+
+timer.Create("ZB_Coop_ControllableFlags", 1, 0, UpdateControllableFlags)
+
 local clr_combine, clr_metrocop, clr_zombie = Color(0, 180, 180), Color(0, 100, 255), Color(100, 0, 0)
 local function PossessNPC(ply, npc)
     if not CanPossessNPC(ply, npc) then return false end
@@ -638,9 +673,7 @@ hook.Add("PlayerButtonDown", "checks", function(ply, button)
     
     for _, ent in ipairs(ents.FindInSphere(searchPos, nearestDist)) do
         if IsValid(ent) and ent:IsNPC() then
-            local npcClass = ent:GetClass()
-            local canUse = friendlyNPCClasses[npcClass] or (coop_rts_cmb:GetBool() and combineNPCClasses[npcClass])
-            if canUse then
+            if IsControllableNPC(ent) then
                 local dist = ent:GetPos():Distance(searchPos)
                 if dist < nearestDist then
                     nearestDist = dist
