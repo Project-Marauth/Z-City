@@ -219,6 +219,6 @@ hook.Add("InitPostEntity", "zb.resilience.PrepareSpawns", function()
     zb.resilience.PrepareSpawnsWhenNavmeshLoads()
 end)
 
-hook.Add("OnReloaded", "zb.resilience.PrepareSpawns", function()
+hook.Add("ZB_GamemodeLoaded", "zb.resilience.PrepareSpawns", function()
     zb.resilience.HookRandomSpawn()
 end)

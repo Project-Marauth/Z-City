@@ -29,7 +29,6 @@ local function LoadFromDir(directory)
 	end
 end
 
-LoadFromDir("zcity/gamemode/libraries")
 
 zb.modesHooks = {}
 zb.modes = zb.modes or {}
@@ -168,6 +167,22 @@ local function LoadModes()
 	end
 end
 
-LoadModes()
+-- Seconds a Lua refresh waits for more changed files before reloading, so a burst of saves or a large update reloads once instead of once per file.
+local RELOAD_DEBOUNCE = 0.5
 
-print("Z-City modes loaded!")
+-- Loads the libraries and modes, then tells listeners the gamemode is ready.
+local function LoadAll()
+	LoadFromDir("zcity/gamemode/libraries")
+	LoadModes()
+
+	print("Z-City modes loaded!")
+
+	hook.Run("ZB_GamemodeLoaded")
+end
+
+if not zb.gamemodeLoaded then
+	zb.gamemodeLoaded = true
+	LoadAll()
+else
+	timer.Create("zb.loader.reload", RELOAD_DEBOUNCE, 1, LoadAll)
+end

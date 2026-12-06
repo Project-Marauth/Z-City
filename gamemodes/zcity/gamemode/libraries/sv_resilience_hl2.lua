@@ -76,6 +76,6 @@ hook.Add("InitPostEntity", "zb.resilience.ApplyHL2Modes", function()
     zb.resilience.ApplyHL2Modes()
 end)
 
-hook.Add("OnReloaded", "zb.resilience.ApplyHL2Modes", function()
+hook.Add("ZB_GamemodeLoaded", "zb.resilience.ApplyHL2Modes", function()
     zb.resilience.ApplyHL2Modes(true)
 end)
