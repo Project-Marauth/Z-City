@@ -156,6 +156,19 @@ function zb.coop.GetRespawnClass(ply)
     return class, options, class, Color(255, 155, 0)
 end
 
+--- Returns whether any person, not a bot, is still alive on the squad's side, so bots alone never hold up the exit countdown.
+---@realm server
+---@return boolean
+function zb.coop.HasHumanSquad()
+    for _, ply in player.Iterator() do
+        if ( !ply:IsBot() and zb.coop.IsSquadAlive(ply) ) then
+            return true
+        end
+    end
+
+    return false
+end
+
 --- Brings a dead player back next to the squad with a fresh kit; returns whether it found a squad member and a free spot.
 ---@realm server
 ---@param ply Player
@@ -237,6 +250,11 @@ function zb.coop.ReachExit(ply, map, bQuiet)
 
     if ( GetGlobalFloat("zb.coop.exitDeadline", 0) == 0 ) then
         SetGlobalFloat("zb.coop.exitDeadline", CurTime() + exitTime:GetFloat())
+
+        for _, other in player.Iterator() do
+            other:SetNW2Float("zb.coop.respawnAt", 0)
+        end
+
         PrintMessage(HUD_PRINTTALK, ply:Name() .. " reached the exit. Everyone else has " .. exitTime:GetInt() .. " seconds to follow.")
     elseif ( !bQuiet ) then
         PrintMessage(HUD_PRINTTALK, ply:Name() .. " reached the exit.")
@@ -275,7 +293,7 @@ function zb.coop.Think()
 
     local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
 
-    if ( deadline > 0 and now >= deadline ) then
+    if ( deadline > 0 and (now >= deadline or !zb.coop.HasHumanSquad()) ) then
         for _, ply in player.Iterator() do
             if ( zb.coop.IsSquadAlive(ply) ) then
                 zb.coop.ReachExit(ply, hg.NextMap, true)
@@ -287,10 +305,18 @@ function zb.coop.Think()
 
     local delay = respawnTime:GetFloat()
 
-    if ( delay <= 0 or zb.ROUND_STATE != 1 ) then return end
+    if ( delay <= 0 or zb.ROUND_STATE != 1 or hg.MapCompleted ) then return end
 
     for _, ply in player.Iterator() do
-        if ( ply:Alive() or ply:Team() == TEAM_SPECTATOR or ply:GetNW2Bool("zb.coop.reached", false) ) then continue end
+        if ( ply:Alive() ) then
+            if ( ply:GetNW2Float("zb.coop.respawnAt", 0) != 0 ) then
+                ply:SetNW2Float("zb.coop.respawnAt", 0)
+            end
+
+            continue
+        end
+
+        if ( ply:Team() == TEAM_SPECTATOR or ply:GetNW2Bool("zb.coop.reached", false) ) then continue end
 
         local respawnAt = ply:GetNW2Float("zb.coop.respawnAt", 0)
 
