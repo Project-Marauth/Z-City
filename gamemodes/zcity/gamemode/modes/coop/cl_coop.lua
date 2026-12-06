@@ -49,6 +49,25 @@ local HOLD_TIME = 1.6
 --- How far the letterbox and grade close in while a dead player waits to rejoin, lighter than the end of a map so the long wait stays easy on the eye.
 local DEAD_HOLD = 0.6
 
+--- Sounds of the campaign's cinematic moments, all from Half-Life 2 and Garry's Mod's own content.
+local SOUNDS = {
+    titleHit = "ambient/atmosphere/cave_hit2.wav",
+    pictureUp = "ambient/wind/wind_hit1.wav",
+    death = "ambient/atmosphere/hole_hit3.wav",
+    complete = "ambient/atmosphere/cave_hit4.wav",
+    completeTail = "ambient/levels/labs/teleport_postblast_winddown1.wav",
+    lost = "ambient/atmosphere/hole_hit1.wav",
+    lostTail = "ambient/levels/citadel/strange_talk5.wav",
+    credit = "ui/buttonrollover.wav",
+    transition = "ambient/levels/labs/teleport_preblast_suckin1.wav",
+}
+
+--- Sounds of the opening, by seconds into the round: a low hit as the title lands and a gust as the picture comes up.
+local INTRO_CUES = {
+    {at = 1.6, sound = SOUNDS.titleHit, volume = 0.55},
+    {at = INTRO.blackFrom, sound = SOUNDS.pictureUp, volume = 0.3},
+}
+
 --- How many units make one metre on the markers.
 local UNITS_PER_METRE = 52.49
 
@@ -91,6 +110,40 @@ end
 
 CreateFonts()
 
+--- Plays one of the campaign's sounds to the local player alone, at the same loudness wherever they are.
+---@param path string
+---@param volume number|nil From 0 to 1, full when left out.
+---@param pitch number|nil
+local function PlayCue(path, volume, pitch)
+    if ( !IsValid(lply) ) then return end
+
+    lply:EmitSound(path, 0, pitch or 100, volume or 1, CHAN_STATIC)
+end
+
+local cueRound
+
+---@type table<number, boolean>
+local cuesPlayed = {}
+
+--- Plays the sounds of the opening as their moments come, each once a round, and skips the ones a player joining late has already missed.
+---@param now number Seconds since the round started.
+local function PlayIntroCues(now)
+    if ( cueRound != zb.ROUND_START ) then
+        cueRound = zb.ROUND_START
+        cuesPlayed = {}
+    end
+
+    for index, cue in ipairs(INTRO_CUES) do
+        if ( cuesPlayed[index] or now < cue.at ) then continue end
+
+        cuesPlayed[index] = true
+
+        if ( now < cue.at + 1 ) then
+            PlayCue(cue.sound, cue.volume)
+        end
+    end
+end
+
 hook.Add("OnScreenSizeChanged", "zb.coop.CinematicFonts", CreateFonts)
 
 if ( IsValid(hmcdEndMenu) ) then
@@ -126,7 +179,13 @@ net.Receive("zb.coop.result", function()
 
     zb.coop.result = result
 
-    surface.PlaySound(result.bCompleted and "ambient/alarms/warningbell1.wav" or "ambient/levels/citadel/strange_talk5.wav")
+    PlayCue(result.bCompleted and SOUNDS.complete or SOUNDS.lost, 0.7)
+
+    timer.Simple(0.8, function()
+        if ( zb.coop.result != result ) then return end
+
+        PlayCue(result.bCompleted and SOUNDS.completeTail or SOUNDS.lostTail, 0.4)
+    end)
 end)
 
 --- Returns a colour with a different alpha, leaving the original alone.
@@ -285,6 +344,8 @@ end
 
 local hold = 0
 
+local bWasDead = true
+
 local cinematicFrame = -1
 
 local cinematic = {bars = 0, grade = 0, black = 0, intro = 0}
@@ -301,6 +362,12 @@ local function GetCinematic()
     local target = zb.coop.result and 1 or (bDead and DEAD_HOLD or 0)
 
     hold = math.Approach(hold, target, FrameTime() / HOLD_TIME)
+
+    if ( bDead and !bWasDead and !zb.coop.result and !lply:GetNW2Bool("zb.coop.reached", false) ) then
+        PlayCue(SOUNDS.death, 0.45)
+    end
+
+    bWasDead = bDead
 
     local held = Smooth(hold)
 
@@ -400,6 +467,8 @@ end
 --- Draws the chapter card of the opening: the chapter set wide over black, the map beneath it, then the player's part in the bottom bar as the picture comes up.
 function MODE:DrawIntro()
     local now = GetCinematic().intro
+
+    PlayIntroCues(now)
 
     if ( now > INTRO.roleTo or zb.coop.result ) then return end
 
@@ -635,6 +704,13 @@ function MODE:DrawResult()
     local elapsed = RealTime() - result.receivedAt
     local w, h = ScrW(), ScrH()
     local centreX = w * 0.5
+    local duration = zb.coop.CREDITS_TIME - zb.coop.RESULT_DELAY
+    local drift = -Scale(26) * Smooth(elapsed / duration)
+
+    if ( !result.bTransitionCued and elapsed >= duration - 2.6 ) then
+        result.bTransitionCued = true
+        PlayCue(SOUNDS.transition, 0.4)
+    end
 
     surface.SetDrawColor(0, 0, 0, 175 * Ramp(elapsed, 0, 1.6))
     surface.DrawRect(-1, -1, w + 2, h + 2)
@@ -642,7 +718,7 @@ function MODE:DrawResult()
     local heading, title = GetChapterTitle(result.map)
     local status = result.bCompleted and "MAP COMPLETE" or "SQUAD LOST"
     local statusColor = result.bCompleted and colorInk or colorLost
-    local topY = h * 0.24
+    local topY = h * 0.24 + drift
 
     DrawTracked(heading .. "    " .. title, "ZB_CoopCine.Label", centreX, topY, WithAlpha(colorAmber, 255 * Ramp(elapsed, 0.3, 1.3)), Scale(7))
 
@@ -661,13 +737,20 @@ function MODE:DrawResult()
     local rowH = Scale(40)
     local rowY = topY + Scale(160)
     local bottom = h - GetBarHeight() - Scale(30)
-    local maxRows = math.max(1, math.floor((bottom - rowY) / rowH))
+    local maxRows = math.max(1, math.floor((bottom - rowY + drift) / rowH))
     local players = result.players
     local shown = #players > maxRows and maxRows - 1 or #players
 
     for i = 1, shown do
         local entry = players[i]
-        local alpha = 255 * Ramp(elapsed, 1.6 + i * 0.12, 2.4 + i * 0.12)
+        local revealAt = 1.6 + i * 0.12
+        local alpha = 255 * Ramp(elapsed, revealAt, revealAt + 0.8)
+
+        if ( elapsed >= revealAt and (result.rowsCued or 0) < i ) then
+            result.rowsCued = i
+            PlayCue(SOUNDS.credit, 0.2, 90 + math.min(i, 10) * 2)
+        end
+
         local bLeftBehind = result.bCompleted and !entry.bReached
         local y = rowY + rowH * (i - 1)
         local stats = entry.kills .. (entry.kills == 1 and " KILL" or " KILLS") .. "    " .. entry.deaths .. (entry.deaths == 1 and " DEATH" or " DEATHS")
