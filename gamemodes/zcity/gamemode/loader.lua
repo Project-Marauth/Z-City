@@ -192,6 +192,9 @@ local function LoadAll()
 	hook.Run("ZB_GamemodeLoaded")
 end
 
+-- Lets the Resilience hot patcher reload the libraries and modes after it has swapped in changed files.
+zb.ReloadGamemode = LoadAll
+
 if not zb.gamemodeLoaded then
 	zb.gamemodeLoaded = true
 	LoadAll()
