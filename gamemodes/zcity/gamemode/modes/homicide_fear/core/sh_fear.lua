@@ -5,6 +5,8 @@ MODE.base = "hmcd"
 
 MODE.PrintName = "Homicide2"
 MODE.name = "fear"
+-- Keeps roles, kills and who is alive off the scoreboard for everyone but staff until the round is over.
+MODE.ScoreboardHidden = true
 MODE.Events = MODE.Events or {}
 MODE.StartedEvents = MODE.StartedEvents or {}
 

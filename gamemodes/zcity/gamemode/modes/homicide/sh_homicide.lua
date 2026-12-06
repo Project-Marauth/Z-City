@@ -1,6 +1,8 @@
 local MODE = MODE
 MODE.name = "hmcd"
 MODE.PrintName = "Homicide"
+-- Keeps roles, kills and who is alive off the scoreboard for everyone but staff until the round is over.
+MODE.ScoreboardHidden = true
 
 --\\
 MODE.TraitorExpectedAmtBits = 13

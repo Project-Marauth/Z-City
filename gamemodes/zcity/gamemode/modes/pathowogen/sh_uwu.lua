@@ -2,6 +2,8 @@ local MODE = MODE
 
 MODE.name = "pathowogen"
 MODE.PrintName = "Pathowogen :3"
+-- Keeps roles, kills and who is alive off the scoreboard for everyone but staff until the round is over.
+MODE.ScoreboardHidden = true
 
 zb = zb or {}
 zb.Points = zb.Points or {}
