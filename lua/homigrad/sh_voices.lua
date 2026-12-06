@@ -204,9 +204,9 @@ else
     function hg.voices.OpenMenu()
         local options = hg.voices.BuildOptions()
 
-        if ( #options == 0 or !ActionBox ) then return false end
+        if ( #options == 0 or !hg.ActionBox ) then return false end
 
-        ActionBox.Open(options)
+        hg.ActionBox.Open(options)
 
         return true
     end
