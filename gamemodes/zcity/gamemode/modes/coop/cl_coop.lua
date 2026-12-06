@@ -11,6 +11,9 @@ local colorAccent = Color(255, 134, 44)
 --- Colour of secondary text.
 local colorDim = Color(200, 200, 200)
 
+--- Colour of the marker over Freeman, the orange of his suit.
+local colorFreeman = Color(255, 176, 60, 220)
+
 --- Background of the results panel.
 local colorPanel = Color(12, 12, 12, 225)
 
@@ -19,6 +22,8 @@ local INTRO_TIME = 8.5
 
 --- How many units make one metre on the exit marker.
 local UNITS_PER_METRE = 52.49
+
+local freemanMarker = CreateClientConVar("zb_coop_freeman_marker", "1", true, false, "Show the marker over Freeman in Half-Life 2 CO-OP", 0, 1)
 
 local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "Show the marker pointing to the exit in Half-Life 2 CO-OP", 0, 1)
 
@@ -139,20 +144,33 @@ local function DrawDiamond(x, y, size, color)
     })
 end
 
---- Draws the marker pointing to the exit, held at the edge of the screen when the exit is off it.
-function MODE:DrawExitMarker()
-    if ( !exitMarker:GetBool() or !zb.coop.IsSquadAlive(lply) ) then return end
+--- Draws a small triangle pointing down.
+---@param x number
+---@param y number
+---@param size number
+---@param color Color
+local function DrawChevron(x, y, size, color)
+    draw.NoTexture()
+    surface.SetDrawColor(color)
+    surface.DrawPoly({
+        {x = x - size, y = y - size * 0.7},
+        {x = x + size, y = y - size * 0.7},
+        {x = x, y = y + size * 0.7},
+    })
+end
 
-    local exitPos = GetGlobalVector("zb.coop.exitPos", vector_origin)
-
-    if ( exitPos == vector_origin ) then return end
-
+--- Draws a marker on a point in the world with its name and distance, held at the edge of the screen when the point is off it.
+---@param pos Vector
+---@param label string
+---@param shape function DrawDiamond or DrawChevron.
+---@param color Color
+local function DrawWorldMarker(pos, label, shape, color)
     local eye = EyePos()
     local angles = EyeAngles()
-    local direction = (exitPos - eye):GetNormalized()
+    local direction = (pos - eye):GetNormalized()
     local w, h = ScrW(), ScrH()
     local margin = h * 0.06
-    local screen = exitPos:ToScreen()
+    local screen = pos:ToScreen()
     local x, y = screen.x, screen.y
     local bOnScreen = direction:Dot(angles:Forward()) > 0 and x > margin and x < w - margin and y > margin and y < h - margin
 
@@ -163,12 +181,46 @@ function MODE:DrawExitMarker()
         y = h * 0.5 + math.sin(angle) * (h * 0.5 - margin)
     end
 
-    local metres = math.Round(eye:Distance(exitPos) / UNITS_PER_METRE)
+    local metres = math.Round(eye:Distance(pos) / UNITS_PER_METRE)
     local size = math.max(5, math.Round(h * 0.008))
 
-    DrawDiamond(x, y, size + 2, Color(0, 0, 0, 140))
-    DrawDiamond(x, y, size, WithAlpha(colorAccent, 210))
-    draw.SimpleTextOutlined("EXIT  " .. metres .. " m", "ZB_InterfaceSmall", x, y + size + 4, Color(255, 255, 255, 190), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 140))
+    shape(x, y, size + 2, Color(0, 0, 0, 140))
+    shape(x, y, size, color)
+    draw.SimpleTextOutlined(label .. "  " .. metres .. " m", "ZB_InterfaceSmall", x, y + size + 4, Color(255, 255, 255, 190), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 140))
+end
+
+--- Draws the marker pointing to the exit.
+function MODE:DrawExitMarker()
+    if ( !exitMarker:GetBool() or !zb.coop.IsSquadAlive(lply) ) then return end
+
+    local exitPos = GetGlobalVector("zb.coop.exitPos", vector_origin)
+
+    if ( exitPos == vector_origin ) then return end
+
+    DrawWorldMarker(exitPos, "EXIT", DrawDiamond, WithAlpha(colorAccent, 210))
+end
+
+--- Draws the marker over Freeman for the rest of the squad, following him smoothly while he is in view and from the server's updates when he is too far away.
+function MODE:DrawFreemanMarker()
+    if ( !freemanMarker:GetBool() or !zb.coop.IsSquadAlive(lply) or lply.PlayerClassName == "Gordon" ) then return end
+
+    local freeman = GetGlobalEntity("zb.coop.freeman")
+
+    if ( !IsValid(freeman) or freeman == lply ) then return end
+
+    local pos
+
+    if ( !freeman:IsDormant() ) then
+        local character = hg.GetCurrentCharacter(freeman)
+
+        pos = (IsValid(character) and character:GetPos() or freeman:GetPos()) + Vector(0, 0, 80)
+    else
+        pos = GetGlobalVector("zb.coop.freemanPos", vector_origin)
+    end
+
+    if ( pos == vector_origin or pos:DistToSqr(EyePos()) < 150 * 150 ) then return end
+
+    DrawWorldMarker(pos, "FREEMAN", DrawChevron, colorFreeman)
 end
 
 --- Draws the exit countdown once someone has reached the exit.
@@ -270,6 +322,7 @@ end
 function MODE:HUDPaint()
     self:DrawWaiting()
     self:DrawExitMarker()
+    self:DrawFreemanMarker()
     self:DrawExitStatus()
     self:DrawDeadStatus()
     self:DrawIntro()

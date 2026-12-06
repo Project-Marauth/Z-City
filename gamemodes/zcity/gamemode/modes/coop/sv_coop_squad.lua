@@ -23,6 +23,10 @@ zb.coop.TRAIL_INTERVAL = 1
 zb.coop.trail = zb.coop.trail or {}
 zb.coop.nextTrail = zb.coop.nextTrail or 0
 zb.coop.nextExitScan = zb.coop.nextExitScan or 0
+zb.coop.nextFreeman = zb.coop.nextFreeman or 0
+
+--- Seconds between two updates of Freeman's position for players who are too far away to see him.
+zb.coop.FREEMAN_INTERVAL = 0.5
 
 --- Clears the squad state for a new map or a restart: counters, the exit countdown, the trail and every player's respawn timer.
 ---@realm server
@@ -274,6 +278,28 @@ function zb.coop.Think()
 
         if ( GetGlobalVector("zb.coop.exitPos", vector_origin) != exitPos ) then
             SetGlobalVector("zb.coop.exitPos", exitPos)
+        end
+    end
+
+    if ( now >= zb.coop.nextFreeman ) then
+        zb.coop.nextFreeman = now + zb.coop.FREEMAN_INTERVAL
+
+        local freeman
+
+        for _, ply in player.Iterator() do
+            if ( ply.PlayerClassName == "Gordon" and zb.coop.IsSquadAlive(ply) ) then
+                freeman = ply
+
+                break
+            end
+        end
+
+        SetGlobalEntity("zb.coop.freeman", freeman or NULL)
+
+        if ( IsValid(freeman) ) then
+            local character = hg.GetCurrentCharacter(freeman)
+
+            SetGlobalVector("zb.coop.freemanPos", (IsValid(character) and character:GetPos() or freeman:GetPos()) + Vector(0, 0, 80))
         end
     end
 
