@@ -211,3 +211,131 @@ SWEP.InspectAnimWepAng = {
 	Angle(0,0,0),
 	Angle(0,0,0)
 }
+
+if CLIENT then
+	local LASER_MATERIAL = Material("effects/bluelaser1")
+	local LASER_HALO_MATERIAL = Material("sprites/light_glow03")
+	local LASER_RED, LASER_GREEN, LASER_BLUE = 0, 100, 255
+	local LASER_WIDTH = 1
+	local LASER_HALO_SCALE = 4
+	local LASER_HALO_PROXY_SIZE = 8
+	local LASER_RANGE = 8192
+
+	local laserTrace = {}
+	local laserTraceResult = {}
+	local laserColor = Color(LASER_RED, LASER_GREEN, LASER_BLUE, 255)
+	local haloColor = Color(LASER_RED, LASER_GREEN, LASER_BLUE, 255)
+
+	laserTrace.mask = MASK_SHOT
+	laserTrace.output = laserTraceResult
+
+	---Returns whether the sniper's owner is currently scoped in and the weapon is in their hands.
+	---@realm client
+	---@return boolean
+	function SWEP:IsCombineSniperScoped()
+		local owner = self:GetOwner()
+
+		if ( !IsValid(owner) or !owner:IsPlayer() or !owner:Alive() ) then return false end
+		if ( owner:GetActiveWeapon() != self ) then return false end
+		if ( self.shouldTransmit == false or self.reload ) then return false end
+
+		return self:IsZoom() == true
+	end
+
+	---Returns the pixel visibility handle for one sprite of this weapon, kept apart per render pass so the scope render target does not disturb the main view.
+	---@realm client
+	---@param key string Name of the sprite the handle belongs to.
+	---@return pixelvis_handle_t
+	function SWEP:GetCombineSniperPixelVis(key)
+		local pass = render.GetRenderTarget() and 2 or 1
+
+		self.combineSniperPixelVis = self.combineSniperPixelVis or {}
+		self.combineSniperPixelVis[key] = self.combineSniperPixelVis[key] or {}
+
+		local handles = self.combineSniperPixelVis[key]
+
+		handles[pass] = handles[pass] or util.GetPixelVisibleHandle()
+
+		return handles[pass]
+	end
+
+	---Draws the blue painting laser of the Half-Life 2 Combine sniper, ported from CProtoSniper::LaserOn and CViewRenderBeams::DrawBeamWithHalo: a 1-unit beam from the target back to the muzzle that fades when viewed down its length, with a light_glow03 halo on the painted point that faces back along the beam.
+	---@realm client
+	---@param muzzlePos Vector
+	---@param muzzleAng Angle
+	---@param viewOrigin Vector
+	function SWEP:DrawCombineSniperLaser(muzzlePos, muzzleAng, viewOrigin)
+		local owner = self:GetOwner()
+
+		laserTrace.start = muzzlePos
+		laserTrace.endpos = muzzlePos + muzzleAng:Forward() * LASER_RANGE
+		laserTrace.filter = {self, self:GetWeaponEntity(), owner, owner.FakeRagdoll}
+
+		util.TraceLine(laserTrace)
+
+		local target = laserTraceResult.HitPos
+		local beamDir = muzzlePos - target
+
+		beamDir:Normalize()
+
+		local toViewer = viewOrigin - target
+		local distToLine = (toViewer - beamDir * toViewer:Dot(beamDir)):Length()
+
+		toViewer:Normalize()
+
+		local dot = beamDir:Dot(toViewer)
+		local fade = dot < 0 and 0 or dot * 2
+		local distThreshold = LASER_WIDTH * 4
+		local dotScale = 1
+
+		if ( distToLine < distThreshold ) then
+			dotScale = math.Clamp(math.Remap(distToLine, distThreshold, LASER_WIDTH, 1, 0), 0, 1)
+		end
+
+		laserColor.r = LASER_RED * dotScale
+		laserColor.g = LASER_GREEN * dotScale
+		laserColor.b = LASER_BLUE * dotScale
+
+		render.SetMaterial(LASER_MATERIAL)
+		render.DrawBeam(target, muzzlePos, LASER_WIDTH, 0, 1, laserColor)
+
+		if ( !laserTraceResult.Hit or fade <= 0 ) then return end
+
+		local visible = util.PixelVisible(target, LASER_HALO_PROXY_SIZE, self:GetCombineSniperPixelVis("laserHalo"))
+
+		if ( visible <= 0 ) then return end
+
+		local haloScale = math.Clamp(math.Remap(distToLine, distThreshold, LASER_WIDTH * 0.5, 1, 2), 1, 2) * LASER_HALO_SCALE
+		local colorFade = math.Clamp(fade * fade, 0, 1) * visible
+
+		haloColor.r = LASER_RED * colorFade
+		haloColor.g = LASER_GREEN * colorFade
+		haloColor.b = LASER_BLUE * colorFade
+
+		render.SetMaterial(LASER_HALO_MATERIAL)
+		render.DrawSprite(target, haloScale * 2, haloScale * 2, haloColor)
+	end
+
+	---Draws every scoped-in effect of this sniper for the current view.
+	---@realm client
+	function SWEP:DrawCombineSniperEffects()
+		if ( !self:IsCombineSniperScoped() ) then return end
+		if ( !self.desiredPos or self.desiredPos:IsZero() ) then return end
+
+		local _, muzzlePos, muzzleAng = self:GetTrace(false, nil, nil, true)
+
+		if ( !muzzlePos or !muzzleAng ) then return end
+
+		self:DrawCombineSniperLaser(muzzlePos, muzzleAng, EyePos())
+	end
+
+	hook.Add("PostDrawTranslucentRenderables", "ZCity.CombineSniper.DrawEffects", function(bDepth, bSkybox)
+		if ( bDepth or bSkybox or !hg.weapons ) then return end
+
+		for _, weapon in ipairs(hg.weapons) do
+			if ( IsValid(weapon) and weapon.DrawCombineSniperEffects ) then
+				weapon:DrawCombineSniperEffects()
+			end
+		end
+	end)
+end
