@@ -229,6 +229,15 @@ if CLIENT then
 	laserTrace.mask = MASK_SHOT
 	laserTrace.output = laserTraceResult
 
+	local GLINT_MATERIAL = Material("sprites/light_glow02_add")
+	local GLINT_MIN_FACING = 0.8
+	local GLINT_SIZE_PER_UNIT = 0.03
+	local GLINT_MIN_SIZE = 12
+	local GLINT_MAX_SIZE = 512
+	local GLINT_PROXY_SIZE = 3
+
+	local glintColor = Color(255, 255, 255, 255)
+
 	---Returns whether the sniper's owner is currently scoped in and the weapon is in their hands.
 	---@realm client
 	---@return boolean
@@ -316,6 +325,48 @@ if CLIENT then
 		render.DrawSprite(target, haloScale * 2, haloScale * 2, haloColor)
 	end
 
+	---Draws a scope glint on the lens, visible only to viewers in front of the scope; it keeps a roughly constant on-screen size so it gives a sniper away at any range.
+	---@realm client
+	---@param muzzlePos Vector
+	---@param muzzleAng Angle
+	---@param viewOrigin Vector
+	function SWEP:DrawCombineSniperGlint(muzzlePos, muzzleAng, viewOrigin)
+		local owner = self:GetOwner()
+
+		if ( owner == LocalPlayer() and GetViewEntity() == owner ) then return end
+
+		local scopeOffset = Vector(self.localScopePos)
+
+		scopeOffset:Rotate(muzzleAng)
+
+		local lensPos = muzzlePos + scopeOffset
+		local toViewer = viewOrigin - lensPos
+		local distance = toViewer:Length()
+
+		if ( distance <= 0 ) then return end
+
+		local facing = muzzleAng:Forward():Dot(toViewer / distance)
+
+		if ( facing <= GLINT_MIN_FACING ) then return end
+
+		local visible = util.PixelVisible(lensPos, GLINT_PROXY_SIZE, self:GetCombineSniperPixelVis("glint"))
+
+		if ( visible <= 0 ) then return end
+
+		local strength = ((facing - GLINT_MIN_FACING) / (1 - GLINT_MIN_FACING)) ^ 2
+		local flicker = 0.85 + 0.15 * math.sin(CurTime() * 20 + self:EntIndex())
+		local brightness = strength * visible * flicker
+		local size = math.Clamp(distance * GLINT_SIZE_PER_UNIT, GLINT_MIN_SIZE, GLINT_MAX_SIZE) * (0.5 + 0.5 * strength)
+
+		glintColor.r = 220 * brightness
+		glintColor.g = 235 * brightness
+		glintColor.b = 255 * brightness
+
+		render.SetMaterial(GLINT_MATERIAL)
+		render.DrawSprite(lensPos, size, size, glintColor)
+		render.DrawSprite(lensPos, size * 4, size * 0.25, glintColor)
+	end
+
 	---Draws every scoped-in effect of this sniper for the current view.
 	---@realm client
 	function SWEP:DrawCombineSniperEffects()
@@ -326,7 +377,10 @@ if CLIENT then
 
 		if ( !muzzlePos or !muzzleAng ) then return end
 
-		self:DrawCombineSniperLaser(muzzlePos, muzzleAng, EyePos())
+		local viewOrigin = EyePos()
+
+		self:DrawCombineSniperLaser(muzzlePos, muzzleAng, viewOrigin)
+		self:DrawCombineSniperGlint(muzzlePos, muzzleAng, viewOrigin)
 	end
 
 	hook.Add("PostDrawTranslucentRenderables", "ZCity.CombineSniper.DrawEffects", function(bDepth, bSkybox)
