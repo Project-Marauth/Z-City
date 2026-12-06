@@ -14,6 +14,13 @@ local colorDim = Color(200, 200, 200)
 --- Colour of the marker over Freeman, the orange of his suit.
 local colorFreeman = Color(255, 176, 60, 220)
 
+--- Halo colours Freeman sees on the squad, from the worst condition up: the status palette's red, orange and green.
+local CONDITION_COLORS = {
+    {limit = 0.34, color = Color(224, 100, 100)},
+    {limit = 0.67, color = Color(255, 134, 44)},
+    {limit = math.huge, color = Color(82, 199, 133)},
+}
+
 --- Background of the results panel.
 local colorPanel = Color(12, 12, 12, 225)
 
@@ -24,6 +31,8 @@ local INTRO_TIME = 8.5
 local UNITS_PER_METRE = 52.49
 
 local freemanMarker = CreateClientConVar("zb_coop_freeman_marker", "1", true, false, "Show the marker over Freeman in Half-Life 2 CO-OP", 0, 1)
+
+local squadHalos = CreateClientConVar("zb_coop_squad_halos", "1", true, false, "As Freeman in Half-Life 2 CO-OP, outline the squad in colours that show how hurt they are", 0, 1)
 
 local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "Show the marker pointing to the exit in Half-Life 2 CO-OP", 0, 1)
 
@@ -337,3 +346,36 @@ function MODE:RoundStart()
         hmcdEndMenu = nil
     end
 end
+
+hook.Add("PreDrawHalos", "zb.coop.SquadHalos", function()
+    if ( !squadHalos:GetBool() or !IsValid(lply) or lply.PlayerClassName != "Gordon" or !lply:Alive() ) then return end
+
+    local round = CurrentRound and CurrentRound()
+
+    if ( !round or round.name != "coop" ) then return end
+
+    local groups = {}
+
+    for _, ply in player.Iterator() do
+        if ( ply == lply or !zb.coop.IsSquadAlive(ply) ) then continue end
+
+        local ent = hg.GetCurrentCharacter(ply)
+
+        if ( !IsValid(ent) or ent:IsDormant() or ent:GetNoDraw() ) then continue end
+
+        local condition = ply:GetNW2Float("zb.coop.condition", 1)
+
+        for index, band in ipairs(CONDITION_COLORS) do
+            if ( condition < band.limit ) then
+                groups[index] = groups[index] or {}
+                table.insert(groups[index], ent)
+
+                break
+            end
+        end
+    end
+
+    for index, ents in pairs(groups) do
+        halo.Add(ents, CONDITION_COLORS[index].color, 2, 2, 1, true, true)
+    end
+end)

@@ -160,6 +160,31 @@ function zb.coop.GetRespawnClass(ply)
     return class, options, class, Color(255, 155, 0)
 end
 
+--- Returns how well a player is doing from 0 (about to go down) to 1 (unhurt), taking the worst of their health, blood and consciousness, so Freeman can see who needs help.
+---@realm server
+---@param ply Player
+---@return number
+function zb.coop.GetCondition(ply)
+    local condition = math.Clamp(ply:Health() / math.max(ply:GetMaxHealth(), 1), 0, 1)
+    local organism = ply.organism
+
+    if ( istable(organism) ) then
+        if ( organism.blood ) then
+            condition = math.min(condition, math.Clamp((organism.blood - 2500) / 2500, 0, 1))
+        end
+
+        if ( organism.consciousness ) then
+            condition = math.min(condition, math.Clamp(organism.consciousness, 0, 1))
+        end
+
+        if ( organism.otrub ) then
+            condition = math.min(condition, 0.1)
+        end
+    end
+
+    return condition
+end
+
 --- Returns whether any person, not a bot, is still alive on the squad's side, so bots alone never hold up the exit countdown.
 ---@realm server
 ---@return boolean
@@ -295,6 +320,16 @@ function zb.coop.Think()
         end
 
         SetGlobalEntity("zb.coop.freeman", freeman or NULL)
+
+        for _, ply in player.Iterator() do
+            if ( !zb.coop.IsSquadAlive(ply) ) then continue end
+
+            local condition = math.Round(zb.coop.GetCondition(ply) * 20) / 20
+
+            if ( ply:GetNW2Float("zb.coop.condition", 1) != condition ) then
+                ply:SetNW2Float("zb.coop.condition", condition)
+            end
+        end
 
         if ( IsValid(freeman) ) then
             local character = hg.GetCurrentCharacter(freeman)
