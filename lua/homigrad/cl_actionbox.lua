@@ -316,19 +316,24 @@ end
 --- Returns the box's position and size and the height of one entry row for the given entry count.
 ---@realm client
 ---@param count number
----@return number x, number y, number w, number h, number rowH, number headerH
+---@return number x, number y, number w, number h, number rowH, number headerH, number titleH
 function ActionBox.GetLayout(count)
+    surface.SetFont(ActionBox.FONT_TITLE)
+
+    local _, titleH = surface.GetTextSize("Ag")
+
     surface.SetFont(ActionBox.FONT_ITEM)
 
     local _, itemH = surface.GetTextSize("Ag")
     local rowH = math.Round(itemH * 1.35)
-    local headerH = math.Round(rowH * 2.3)
+    local pad = math.Round(rowH * 0.55)
+    local headerH = pad + titleH + itemH + math.Round(pad * 0.8)
     local w = math.Round(ScrW() * 0.22)
     local h = headerH + rowH * math.max(count, 1) + math.Round(rowH * 1.4)
     local x = math.Round(ScrW() * 0.02)
     local y = math.Round(ScrH() * 0.5 - h * 0.5)
 
-    return x, y, w, h, rowH, headerH
+    return x, y, w, h, rowH, headerH, titleH
 end
 
 --- Draws the box: the player's name and role as the title, then the numbered entries and a hint line.
@@ -342,7 +347,7 @@ function ActionBox.Paint(panel, w, h)
     if ( !state ) then return end
 
     local entries = ActionBox.GetVisibleEntries()
-    local x, y, boxW, boxH, rowH, headerH = ActionBox.GetLayout(#entries)
+    local x, y, boxW, boxH, rowH, headerH, titleH = ActionBox.GetLayout(#entries)
     local slide = math.Clamp((RealTime() - state.openedAt) / ActionBox.FADE_TIME, 0, 1)
 
     x = x - math.Round((1 - slide) * 16)
@@ -359,7 +364,7 @@ function ActionBox.Paint(panel, w, h)
     local subtitleColor = (state.group or state.category) and colDim or (lply.role and lply.role.color or colRoleDefault)
 
     draw.SimpleText(title, ActionBox.FONT_TITLE, x + pad, y + pad, colTitle, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-    draw.SimpleText(subtitle, ActionBox.FONT_ITEM, x + pad, y + pad + rowH, subtitleColor, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    draw.SimpleText(subtitle, ActionBox.FONT_ITEM, x + pad, y + pad + titleH, subtitleColor, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
     local mouseX, mouseY = input.GetCursorPos()
     local hovered
@@ -393,13 +398,19 @@ function ActionBox.Paint(panel, w, h)
             textX = textX + iconSize + 6
         end
 
-        local label = entry.text != "" and entry.text or (entry.icon and "" or "...")
+        local lines = string.Explode("\n", entry.text != "" and entry.text or (entry.icon and "" or "..."))
+        local label = string.Trim(table.remove(lines, 1) or "")
+        local hint = string.Trim(table.concat(lines, "  "))
 
         if ( entry.group or entry.categoryKey ) then
             label = label .. "  >"
         end
 
-        draw.SimpleText(label, ActionBox.FONT_ITEM, textX, rowY + rowH * 0.5, colItem, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        local labelW = draw.SimpleText(label, ActionBox.FONT_ITEM, textX, rowY + rowH * 0.5, colItem, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+
+        if ( hint != "" ) then
+            draw.SimpleText(hint, ActionBox.FONT_ITEM, textX + labelW + math.Round(rowH * 0.5), rowY + rowH * 0.5, colDim, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        end
     end
 
     state.hovered = hovered
