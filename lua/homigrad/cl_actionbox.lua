@@ -26,6 +26,58 @@ local colHover = Color(176, 40, 40, 100)
 local colDim = Color(130, 130, 130)
 local colRoleDefault = Color(128, 0, 0)
 
+--- Categories of the default Q menu in the order they are listed; only categories with something in them are shown.
+---@type table[]
+ActionBox.CATEGORIES = {
+    {key = "weapon", name = "Weapon"},
+    {key = "gear", name = "Gear"},
+    {key = "medical", name = "Medical"},
+    {key = "crafting", name = "Crafting"},
+    {key = "talk", name = "Talk"},
+    {key = "role", name = "Role"},
+    {key = "other", name = "Other"},
+}
+
+--- Category of each radialOptions hook, keyed by hook name; hooks not listed land in Other so nothing disappears.
+---@type table<string, string>
+ActionBox.HOOK_CATEGORIES = {
+    ReloadOnFloor = "weapon",
+    PlaceBipod = "weapon",
+    weapon_manipulations = "weapon",
+    ["77"] = "weapon",
+    ["hg-ammomenu"] = "weapon",
+    equipment = "gear",
+    ["9NVG"] = "gear",
+    ["1_zc_equipment"] = "gear",
+    takearrow = "gear",
+    DislocatedJoint = "medical",
+    DislocatedJoint2 = "medical",
+    DislocatedJaw = "medical",
+    EngineerCraft = "crafting",
+    tape_shard = "crafting",
+    spear = "crafting",
+    ["4"] = "talk",
+    ["7"] = "talk",
+    CommanderSupportOptions = "role",
+    CommanderSupplyMenu = "role",
+    CMB_Airstrike = "role",
+    scanprey = "role",
+}
+
+--- Hooks whose entries also sit on the first page above the categories, one key press away.
+---@type table<string, boolean>
+ActionBox.QUICK_HOOKS = {
+    ["4"] = true,
+    ReloadOnFloor = true,
+    ["77"] = true,
+}
+
+--- Hooks left out of the Q menu entirely: the snake that followed the cursor.
+---@type table<string, boolean>
+ActionBox.SKIPPED_HOOKS = {
+    zmeyka_test = true,
+}
+
 --- Font for the box title.
 ActionBox.FONT_TITLE = "ZB_InterfaceMediumLarge"
 
@@ -41,7 +93,7 @@ function ActionBox.IsDazed()
     return organism and organism.pain and (organism.pain > 100 or organism.brain > 0.2) or false
 end
 
---- Refills the default Q menu entries from every radialOptions hook, the same source the wheel used.
+--- Refills the default Q menu entries from every radialOptions hook, the same source the wheel used, tagging each entry with its category and skipping the cursor snake.
 ---@realm client
 function ActionBox.CollectDefaultOptions()
     hg.radialOptions = {}
@@ -50,9 +102,50 @@ function ActionBox.CollectDefaultOptions()
 
     if ( !functions ) then return end
 
-    for _, func in SortedPairs(functions) do
+    for name, func in SortedPairs(functions) do
+        if ( ActionBox.SKIPPED_HOOKS[name] ) then continue end
+
+        local before = #hg.radialOptions
+
         func()
+
+        for i = before + 1, #hg.radialOptions do
+            local option = hg.radialOptions[i]
+
+            if ( istable(option) ) then
+                option.zbCategory = ActionBox.HOOK_CATEGORIES[name] or "other"
+                option.zbQuick = ActionBox.QUICK_HOOKS[name] == true
+            end
+        end
     end
+end
+
+--- Returns the display name of a category key.
+---@realm client
+---@param key string
+---@return string
+function ActionBox.GetCategoryName(key)
+    for _, category in ipairs(ActionBox.CATEGORIES) do
+        if ( category.key == key ) then
+            return category.name
+        end
+    end
+
+    return key
+end
+
+--- Turns one Q menu option into a box entry.
+---@realm client
+---@param option table
+---@return table entry
+function ActionBox.MakeEntry(option)
+    return {
+        text = option[2] or "",
+        icon = option[5],
+        color = option[6],
+        option = option,
+        group = option[3] == true,
+    }
 end
 
 --- Returns the entries the box should list right now: the sub-choices of an open group, or the top-level entries.
@@ -82,14 +175,43 @@ function ActionBox.GetEntries()
         return entries
     end
 
+    if ( !state.bDefault ) then
+        for _, option in ipairs(state.options or {}) do
+            table.insert(entries, ActionBox.MakeEntry(option))
+        end
+
+        return entries
+    end
+
+    if ( state.category ) then
+        for _, option in ipairs(state.options or {}) do
+            if ( option.zbCategory == state.category ) then
+                table.insert(entries, ActionBox.MakeEntry(option))
+            end
+        end
+
+        return entries
+    end
+
+    local counts = {}
+
     for _, option in ipairs(state.options or {}) do
-        table.insert(entries, {
-            text = option[2] or "",
-            icon = option[5],
-            color = option[6],
-            option = option,
-            group = option[3] == true,
-        })
+        if ( option.zbQuick ) then
+            table.insert(entries, ActionBox.MakeEntry(option))
+        end
+
+        if ( option.zbCategory ) then
+            counts[option.zbCategory] = (counts[option.zbCategory] or 0) + 1
+        end
+    end
+
+    for _, category in ipairs(ActionBox.CATEGORIES) do
+        if ( counts[category.key] ) then
+            table.insert(entries, {
+                text = category.name .. " (" .. counts[category.key] .. ")",
+                categoryKey = category.key,
+            })
+        end
     end
 
     return entries
@@ -144,6 +266,7 @@ function ActionBox.Open(options, bAutoClose)
         bAutoClose = bAutoClose,
         dazed = ActionBox.IsDazed(),
         group = nil,
+        category = nil,
         page = 1,
         hovered = nil,
         nextRefresh = 0,
@@ -230,9 +353,10 @@ function ActionBox.Paint(panel, w, h)
     surface.DrawOutlinedRect(x, y, boxW, boxH, 2)
 
     local pad = math.Round(rowH * 0.55)
-    local title = state.group and (state.group[2] or "") or (IsValid(lply) and lply:GetPlayerName() or "")
-    local subtitle = state.group and "Choose one" or (lply.role and lply.role.name or "")
-    local subtitleColor = state.group and colDim or (lply.role and lply.role.color or colRoleDefault)
+    local playerName = IsValid(lply) and lply:GetPlayerName() or ""
+    local title = state.group and (state.group[2] or "") or (state.category and ActionBox.GetCategoryName(state.category) or playerName)
+    local subtitle = state.group and "Choose one" or (state.category and playerName or (lply.role and lply.role.name or ""))
+    local subtitleColor = (state.group or state.category) and colDim or (lply.role and lply.role.color or colRoleDefault)
 
     draw.SimpleText(title, ActionBox.FONT_TITLE, x + pad, y + pad, colTitle, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
     draw.SimpleText(subtitle, ActionBox.FONT_ITEM, x + pad, y + pad + rowH, subtitleColor, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
@@ -271,7 +395,7 @@ function ActionBox.Paint(panel, w, h)
 
         local label = entry.text != "" and entry.text or (entry.icon and "" or "...")
 
-        if ( entry.group ) then
+        if ( entry.group or entry.categoryKey ) then
             label = label .. "  >"
         end
 
@@ -280,7 +404,7 @@ function ActionBox.Paint(panel, w, h)
 
     state.hovered = hovered
 
-    local hint = state.group and "0. Back" or "0. Cancel"
+    local hint = (state.group or state.category) and "0. Back" or "0. Cancel"
 
     draw.SimpleText(hint, ActionBox.FONT_ITEM, x + pad, y + boxH - math.Round(rowH * 0.9), colDim, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 end
@@ -305,6 +429,14 @@ function ActionBox.Choose(index, mouseClick)
         if ( (state.page - 1) * (ActionBox.MAX_ENTRIES - 1) >= #ActionBox.GetEntries() ) then
             state.page = 1
         end
+
+        return
+    end
+
+    if ( entry.categoryKey ) then
+        state.category = entry.categoryKey
+        state.page = 1
+        state.hovered = nil
 
         return
     end
@@ -354,7 +486,7 @@ function ActionBox.Press(mouseClick)
     end
 end
 
---- Goes back from a group to the main list, or closes the box from the main list.
+--- Goes back from a group to its category, from a category to the main list, or closes the box from the main list.
 ---@realm client
 function ActionBox.Back()
     local state = ActionBox.state
@@ -363,6 +495,13 @@ function ActionBox.Back()
 
     if ( state.group ) then
         state.group = nil
+        state.page = 1
+
+        return
+    end
+
+    if ( state.category ) then
+        state.category = nil
         state.page = 1
 
         return
