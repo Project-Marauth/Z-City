@@ -109,8 +109,7 @@ function zb.addons.RegisterEntities(files)
         if ( bOk ) then
             scripted_ents.Register(ENT, class)
         else
-            ErrorNoHalt("[Resilience] Mounted entity failed: " .. class .. " - " .. tostring(err) .. "
-")
+            ErrorNoHalt("[Resilience] Mounted entity failed: " .. class .. " - " .. tostring(err) .. "\n")
         end
 
         ENT = nil
