@@ -58,6 +58,7 @@ ActionBox.HOOK_CATEGORIES = {
     spear = "crafting",
     ["4"] = "talk",
     ["7"] = "talk",
+    ["hg.voices"] = "talk",
     CommanderSupportOptions = "role",
     CommanderSupplyMenu = "role",
     CMB_Airstrike = "role",
