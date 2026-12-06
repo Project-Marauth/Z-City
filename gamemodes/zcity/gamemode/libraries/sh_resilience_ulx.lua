@@ -15,10 +15,56 @@ local classNames = {}
 ---@type string[]
 local situationNames = {"greet", "agree", "disagree", "question", "warn", "help", "combat", "taunt", "misc"}
 
---- Refills the mode and class completions from what is loaded now.
+--- Appearance model names, such as Male 01, offered as completions.
+---@type string[]
+local appearanceModels = {}
+
+--- Clothing names offered as completions.
+---@type string[]
+local clothesNames = {}
+
+--- Accessory names offered as completions, with none to take them off.
+---@type string[]
+local accessoryNames = {}
+
+--- Refills the mode, class and appearance completions from what is loaded now.
 local function RefreshCompletions()
     table.Empty(modeNames)
     table.Empty(classNames)
+    table.Empty(appearanceModels)
+    table.Empty(clothesNames)
+    table.Empty(accessoryNames)
+
+    local appearance = hg and hg.Appearance
+
+    if ( appearance and appearance.PlayerModels ) then
+        for sex = 1, 2 do
+            for name in SortedPairs(appearance.PlayerModels[sex] or {}) do
+                table.insert(appearanceModels, name)
+            end
+        end
+    end
+
+    if ( appearance and appearance.Clothes ) then
+        local seen = {}
+
+        for sex = 1, 2 do
+            for name in SortedPairs(appearance.Clothes[sex] or {}) do
+                if ( !seen[name] ) then
+                    seen[name] = true
+                    table.insert(clothesNames, name)
+                end
+            end
+        end
+    end
+
+    table.insert(accessoryNames, "none")
+
+    for name in SortedPairs(hg and hg.Accessories or {}) do
+        if ( name != "none" ) then
+            table.insert(accessoryNames, name)
+        end
+    end
 
     for name in SortedPairs(zb and zb.modes or {}) do
         table.insert(modeNames, name)
@@ -479,3 +525,279 @@ end
 local zcoopreset = ulx.command(CATEGORY_NAME, "ulx zcoopreset", ulx.zcoopreset, "!zcoopreset")
 zcoopreset:defaultAccess(ULib.ACCESS_SUPERADMIN)
 zcoopreset:help("Campaign: forgets completed maps and the kit players carry between maps.")
+
+local APPEARANCE_CATEGORY = "Z-City Appearance"
+
+--- Changes one part of players' Z-City appearance and applies it the way the appearance menu does, so names, clothes and accessories stay consistent; returns the players it changed.
+---@param target_plys Player[]
+---@param change fun(appearance: table, ply: Player): boolean|nil Edits the appearance copy; returning false skips the player.
+---@return Player[] changed
+local function ChangeAppearance(target_plys, change)
+    local changed = {}
+    local appearance = hg and hg.Appearance
+
+    if ( !appearance or !appearance.ForceApplyAppearance ) then return changed end
+
+    for _, ply in ipairs(target_plys) do
+        local current = table.Copy(ply.CurAppearance or appearance.GetRandomAppearance())
+
+        current.AClothes = current.AClothes or {}
+        current.AAttachments = current.AAttachments or {}
+
+        if ( change(current, ply) == false ) then continue end
+
+        appearance.ForceApplyAppearance(ply, current)
+
+        if ( IsValid(ply.FakeRagdoll) and ApplyAppearanceRagdoll ) then
+            ApplyAppearanceRagdoll(ply.FakeRagdoll, ply)
+        end
+
+        table.insert(changed, ply)
+    end
+
+    return changed
+end
+
+--- Sets players' model: an appearance model name such as Male 01 keeps their clothes and face working, any other model path is set as it is: ulx zmodel <players> <model>.
+function ulx.zmodel(calling_ply, target_plys, model)
+    local models = hg.Appearance and hg.Appearance.PlayerModels or {{}, {}}
+
+    if ( models[1][model] or models[2][model] ) then
+        local changed = ChangeAppearance(target_plys, function(current)
+            current.AModel = model
+        end)
+
+        ulx.fancyLogAdmin(calling_ply, "#A set the model of #T to #s", changed, model)
+
+        return
+    end
+
+    if ( !util.IsValidModel(model) ) then
+        ULib.tsayError(calling_ply, "Not an appearance model or a valid model path: " .. model, true)
+
+        return
+    end
+
+    for _, ply in ipairs(target_plys) do
+        ply:SetModel(model)
+    end
+
+    ulx.fancyLogAdmin(calling_ply, "#A set the model of #T to #s", target_plys, model)
+end
+
+local zmodel = ulx.command(APPEARANCE_CATEGORY, "ulx zmodel", ulx.zmodel, "!zmodel")
+zmodel:addParam{type = ULib.cmds.PlayersArg}
+zmodel:addParam{type = ULib.cmds.StringArg, completes = appearanceModels, hint = "appearance model or model path", ULib.cmds.takeRestOfLine}
+zmodel:defaultAccess(ULib.ACCESS_ADMIN)
+zmodel:help("Sets the model: an appearance model such as Male 01, or any model path.")
+
+--- Sets the skin of players' model: ulx zskin <players> <skin>.
+function ulx.zskin(calling_ply, target_plys, skin)
+    for _, ply in ipairs(target_plys) do
+        ply:SetSkin(skin)
+
+        if ( IsValid(ply.FakeRagdoll) ) then
+            ply.FakeRagdoll:SetSkin(skin)
+        end
+    end
+
+    ulx.fancyLogAdmin(calling_ply, "#A set the skin of #T to #i", target_plys, skin)
+end
+
+local zskin = ulx.command(APPEARANCE_CATEGORY, "ulx zskin", ulx.zskin, "!zskin")
+zskin:addParam{type = ULib.cmds.PlayersArg}
+zskin:addParam{type = ULib.cmds.NumArg, min = 0, max = 31, hint = "skin", ULib.cmds.round}
+zskin:defaultAccess(ULib.ACCESS_ADMIN)
+zskin:help("Sets the skin of the model.")
+
+--- Sets one bodygroup of players' model by name or number: ulx zbodygroup <players> <bodygroup> <value>.
+function ulx.zbodygroup(calling_ply, target_plys, bodygroup, value)
+    local changed = {}
+
+    for _, ply in ipairs(target_plys) do
+        local index = tonumber(bodygroup) or ply:FindBodygroupByName(bodygroup)
+
+        if ( !index or index < 0 or index >= ply:GetNumBodyGroups() ) then continue end
+
+        ply:SetBodygroup(index, value)
+
+        if ( IsValid(ply.FakeRagdoll) ) then
+            ply.FakeRagdoll:SetBodygroup(index, value)
+        end
+
+        table.insert(changed, ply)
+    end
+
+    if ( #changed == 0 ) then
+        ULib.tsayError(calling_ply, "No target has a bodygroup called " .. bodygroup .. ".", true)
+
+        return
+    end
+
+    ulx.fancyLogAdmin(calling_ply, "#A set bodygroup #s of #T to #i", bodygroup, changed, value)
+end
+
+local zbodygroup = ulx.command(APPEARANCE_CATEGORY, "ulx zbodygroup", ulx.zbodygroup, "!zbodygroup")
+zbodygroup:addParam{type = ULib.cmds.PlayersArg}
+zbodygroup:addParam{type = ULib.cmds.StringArg, hint = "bodygroup name or number"}
+zbodygroup:addParam{type = ULib.cmds.NumArg, min = 0, max = 31, hint = "value", ULib.cmds.round}
+zbodygroup:defaultAccess(ULib.ACCESS_ADMIN)
+zbodygroup:help("Sets one bodygroup of the model, by name or number.")
+
+--- Lists the bodygroups of a player's model in the caller's console: ulx zbodygroups <player>.
+function ulx.zbodygroups(calling_ply, target_ply)
+    ULib.console(calling_ply, target_ply:Nick() .. ": " .. target_ply:GetModel() .. ", skins 0-" .. math.max(target_ply:SkinCount() - 1, 0))
+
+    for _, group in ipairs(target_ply:GetBodyGroups()) do
+        ULib.console(calling_ply, string.format("  %d %s: 0-%d (now %d)", group.id, group.name, group.num - 1, target_ply:GetBodygroup(group.id)))
+    end
+
+    ULib.tsay(calling_ply, "Bodygroups printed to your console.", true)
+end
+
+local zbodygroups = ulx.command(APPEARANCE_CATEGORY, "ulx zbodygroups", ulx.zbodygroups, "!zbodygroups")
+zbodygroups:addParam{type = ULib.cmds.PlayerArg}
+zbodygroups:defaultAccess(ULib.ACCESS_ADMIN)
+zbodygroups:help("Prints a player's model, skins and bodygroups to your console.")
+
+--- Sets players' colour, which tints their clothes: ulx zcolor <players> <r> <g> <b>.
+function ulx.zcolor(calling_ply, target_plys, r, g, b)
+    local changed = ChangeAppearance(target_plys, function(current)
+        current.AColor = Color(r, g, b)
+    end)
+
+    ulx.fancyLogAdmin(calling_ply, "#A set the colour of #T to #i #i #i", changed, r, g, b)
+end
+
+local zcolor = ulx.command(APPEARANCE_CATEGORY, "ulx zcolor", ulx.zcolor, "!zcolor")
+zcolor:addParam{type = ULib.cmds.PlayersArg}
+zcolor:addParam{type = ULib.cmds.NumArg, min = 0, max = 255, hint = "red", ULib.cmds.round}
+zcolor:addParam{type = ULib.cmds.NumArg, min = 0, max = 255, hint = "green", ULib.cmds.round}
+zcolor:addParam{type = ULib.cmds.NumArg, min = 0, max = 255, hint = "blue", ULib.cmds.round}
+zcolor:defaultAccess(ULib.ACCESS_ADMIN)
+zcolor:help("Sets the player colour that tints clothes.")
+
+--- Sets a player's in-game name: ulx zname <player> <name>.
+function ulx.zname(calling_ply, target_ply, name)
+    name = string.Trim(name)
+
+    if ( name == "" or (hg.Appearance and hg.Appearance.IsInvalidName and hg.Appearance.IsInvalidName(name)) ) then
+        ULib.tsayError(calling_ply, "That name is not allowed.", true)
+
+        return
+    end
+
+    local oldName = target_ply:GetNWString("PlayerName", target_ply:Nick())
+
+    ChangeAppearance({target_ply}, function(current)
+        current.AName = name
+    end)
+
+    ulx.fancyLogAdmin(calling_ply, "#A renamed #T from #s to #s", target_ply, oldName, name)
+end
+
+local zname = ulx.command(APPEARANCE_CATEGORY, "ulx zname", ulx.zname, "!zname")
+zname:addParam{type = ULib.cmds.PlayerArg}
+zname:addParam{type = ULib.cmds.StringArg, hint = "name", ULib.cmds.takeRestOfLine}
+zname:defaultAccess(ULib.ACCESS_ADMIN)
+zname:help("Sets the in-game name shown on the body and scoreboard.")
+
+--- Dresses players in one set of clothes, top, trousers and boots alike: ulx zclothes <players> <clothes>.
+function ulx.zclothes(calling_ply, target_plys, clothes)
+    local changed = ChangeAppearance(target_plys, function(current, ply)
+        local sex = ThatPlyIsFemale(ply) and 2 or 1
+
+        if ( !hg.Appearance.Clothes[sex] or !hg.Appearance.Clothes[sex][clothes] ) then return false end
+
+        current.AClothes.main = clothes
+        current.AClothes.pants = clothes
+        current.AClothes.boots = clothes
+    end)
+
+    if ( #changed == 0 ) then
+        ULib.tsayError(calling_ply, "No target can wear " .. clothes .. ".", true)
+
+        return
+    end
+
+    ulx.fancyLogAdmin(calling_ply, "#A dressed #T in #s", changed, clothes)
+end
+
+local zclothes = ulx.command(APPEARANCE_CATEGORY, "ulx zclothes", ulx.zclothes, "!zclothes")
+zclothes:addParam{type = ULib.cmds.PlayersArg}
+zclothes:addParam{type = ULib.cmds.StringArg, completes = clothesNames, hint = "clothes"}
+zclothes:defaultAccess(ULib.ACCESS_ADMIN)
+zclothes:help("Dresses players in one set of clothes.")
+
+--- Puts an accessory on players, replacing whatever sits in the same place, or takes them all off with none: ulx zaccessory <players> <accessory>.
+function ulx.zaccessory(calling_ply, target_plys, accessory)
+    if ( accessory != "none" and !(hg.Accessories and hg.Accessories[accessory]) ) then
+        ULib.tsayError(calling_ply, "Unknown accessory: " .. accessory, true)
+
+        return
+    end
+
+    local changed = ChangeAppearance(target_plys, function(current)
+        if ( accessory == "none" ) then
+            current.AAttachments = {}
+
+            return
+        end
+
+        local placement = hg.Accessories[accessory].placement
+        local kept = {}
+
+        for _, name in ipairs(current.AAttachments) do
+            local data = hg.Accessories[name]
+
+            if ( data and data.placement != placement ) then
+                table.insert(kept, name)
+            end
+        end
+
+        table.insert(kept, accessory)
+        current.AAttachments = kept
+    end)
+
+    if ( accessory == "none" ) then
+        ulx.fancyLogAdmin(calling_ply, "#A took the accessories off #T", changed)
+    else
+        ulx.fancyLogAdmin(calling_ply, "#A put #s on #T", accessory, changed)
+    end
+end
+
+local zaccessory = ulx.command(APPEARANCE_CATEGORY, "ulx zaccessory", ulx.zaccessory, "!zaccessory")
+zaccessory:addParam{type = ULib.cmds.PlayersArg}
+zaccessory:addParam{type = ULib.cmds.StringArg, completes = accessoryNames, hint = "accessory, or none"}
+zaccessory:defaultAccess(ULib.ACCESS_ADMIN)
+zaccessory:help("Puts an accessory on players, or takes them all off with none.")
+
+--- Gives players a random appearance, or with the opposite flag puts back the one they chose themselves: ulx zrandomlook <players>, ulx zresetlook <players>.
+function ulx.zrandomlook(calling_ply, target_plys, bReset)
+    if ( !ApplyAppearance ) then return end
+
+    for _, ply in ipairs(target_plys) do
+        if ( bReset ) then
+            ApplyAppearance(ply, nil, nil, nil, true)
+        else
+            ApplyAppearance(ply, nil, true)
+        end
+
+        if ( IsValid(ply.FakeRagdoll) and ApplyAppearanceRagdoll ) then
+            ApplyAppearanceRagdoll(ply.FakeRagdoll, ply)
+        end
+    end
+
+    if ( bReset ) then
+        ulx.fancyLogAdmin(calling_ply, "#A put back the chosen appearance of #T", target_plys)
+    else
+        ulx.fancyLogAdmin(calling_ply, "#A gave #T a random appearance", target_plys)
+    end
+end
+
+local zrandomlook = ulx.command(APPEARANCE_CATEGORY, "ulx zrandomlook", ulx.zrandomlook, "!zrandomlook")
+zrandomlook:addParam{type = ULib.cmds.PlayersArg}
+zrandomlook:addParam{type = ULib.cmds.BoolArg, invisible = true}
+zrandomlook:defaultAccess(ULib.ACCESS_ADMIN)
+zrandomlook:help("Gives players a random appearance.")
+zrandomlook:setOpposite("ulx zresetlook", {_, _, true}, "!zresetlook")

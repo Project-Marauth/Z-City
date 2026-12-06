@@ -194,6 +194,7 @@ function MODE:Intermission()
     end
 
     zb.coop.Reset()
+    zb.coop.ResetArrivals()
 
     net.Start("coop_start")
     net.Broadcast()
@@ -485,6 +486,7 @@ end
 
 function MODE:RoundThink()
     zb.coop.Think()
+    zb.coop.ThinkArrivals()
 end
 
 function MODE:CanSpawn()
