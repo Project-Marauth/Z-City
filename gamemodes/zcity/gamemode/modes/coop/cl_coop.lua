@@ -60,7 +60,23 @@ local SOUNDS = {
     lostTail = "ambient/levels/citadel/strange_talk5.wav",
     credit = "ui/buttonrollover.wav",
     transition = "ambient/levels/labs/teleport_preblast_suckin1.wav",
+    heartbeat = "player/heartbeat1.wav",
+    respawn = "ambient/wind/wind_snippet2.wav",
+    arrival = "music/stingers/industrial_suspense1.wav",
 }
+
+--- Seconds left on the exit countdown when the bars start closing in and the heartbeat starts.
+local COUNTDOWN_WARNING = 10
+
+--- How far the letterbox closes in over the last seconds of the exit countdown and while a big enemy is named.
+local COUNTDOWN_HOLD = 0.35
+local ARRIVAL_HOLD = 0.45
+
+--- Seconds a big enemy's name stays on screen.
+local ARRIVAL_TIME = 5
+
+--- Seconds a player who rejoins the squad takes to fade in from black.
+local RESPAWN_FADE = 1.5
 
 --- Sounds of the opening, by seconds into the round: a low hit as a chapter's title lands and a gust as the picture comes up.
 local INTRO_CUES = {
@@ -156,6 +172,18 @@ net.Receive("coop_start", function()
     zb.RemoveFade()
     hg.DynaMusic:Start("hl_coop")
     zb.coop.result = nil
+    zb.coop.arrival = nil
+end)
+
+net.Receive("zb.coop.arrival", function()
+    zb.coop.arrival = {
+        name = net.ReadString(),
+        at = RealTime(),
+    }
+
+    if ( zb.coop.IsSquadAlive(lply) ) then
+        PlayCue(SOUNDS.arrival, 0.5)
+    end
 end)
 
 net.Receive("zb.coop.result", function()
@@ -346,11 +374,48 @@ local hold = 0
 
 local bWasDead = true
 
+local respawnedAt = 0
+
+local lastHeartbeat
+
 local cinematicFrame = -1
 
 local cinematic = {bars = 0, grade = 0, black = 0, intro = 0}
 
---- Works out once a frame how far the picture is framed: the letterbox, the colour grade and the black of the opening, from the round's opening and from whether the player is dead or the map has ended.
+--- Returns how far a big enemy's arrival frames the picture, from 0 to 1, while its name is on screen.
+---@return number
+local function GetArrivalHold()
+    local arrival = zb.coop.arrival
+
+    if ( !arrival or zb.coop.result or !zb.coop.IsSquadAlive(lply) ) then return 0 end
+
+    local elapsed = RealTime() - arrival.at
+
+    return Ramp(elapsed, 0, 0.8) * (1 - Ramp(elapsed, ARRIVAL_TIME - 1.2, ARRIVAL_TIME))
+end
+
+--- Returns the seconds left on the exit countdown while a living squad member is in its last stretch, with a heartbeat each second; nil otherwise.
+---@return number|nil
+local function GetCountdownWarning()
+    local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
+
+    if ( deadline <= 0 or zb.coop.result or !zb.coop.IsSquadAlive(lply) ) then return end
+
+    local remaining = deadline - CurTime()
+
+    if ( remaining > COUNTDOWN_WARNING or remaining <= 0 ) then return end
+
+    local second = math.ceil(remaining)
+
+    if ( lastHeartbeat != second ) then
+        lastHeartbeat = second
+        PlayCue(SOUNDS.heartbeat, 0.35 + 0.35 * (1 - remaining / COUNTDOWN_WARNING))
+    end
+
+    return remaining
+end
+
+--- Works out once a frame how far the picture is framed: the letterbox, the colour grade and the black of the opening and of rejoining the squad, from the round's opening, a big enemy's arrival, the end of the exit countdown, whether the player is dead and whether the map has ended.
 ---@return table cinematic With bars, grade and black from 0 to 1, and intro, the seconds since the round started.
 local function GetCinematic()
     if ( cinematicFrame == FrameNumber() ) then return cinematic end
@@ -361,18 +426,28 @@ local function GetCinematic()
     local bDead = IsValid(lply) and !lply:Alive() and lply:Team() != TEAM_SPECTATOR
     local target = zb.coop.result and 1 or (bDead and DEAD_HOLD or 0)
 
+    if ( GetCountdownWarning() ) then
+        target = math.max(target, COUNTDOWN_HOLD)
+    end
+
     hold = math.Approach(hold, target, FrameTime() / HOLD_TIME)
 
     if ( bDead and !bWasDead and !zb.coop.result and !lply:GetNW2Bool("zb.coop.reached", false) ) then
         PlayCue(SOUNDS.death, 0.45)
     end
 
+    if ( !bDead and bWasDead and now > INTRO.blackTo ) then
+        respawnedAt = CurTime()
+        PlayCue(SOUNDS.respawn, 0.3)
+    end
+
     bWasDead = bDead
 
-    local held = Smooth(hold)
+    local held = math.max(Smooth(hold), ARRIVAL_HOLD * GetArrivalHold())
+    local respawnBlack = 1 - Ramp(CurTime(), respawnedAt + 0.3, respawnedAt + RESPAWN_FADE)
 
     cinematic.intro = now
-    cinematic.black = 1 - Ramp(now, INTRO.blackFrom, INTRO.blackTo)
+    cinematic.black = math.max(1 - Ramp(now, INTRO.blackFrom, INTRO.blackTo), respawnBlack)
     cinematic.bars = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.barsTo), held)
     cinematic.grade = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.gradeTo), held)
 
@@ -728,10 +803,39 @@ function MODE:DrawExitStatus()
 
     if ( deadline <= 0 or zb.coop.result or !IsValid(lply) or !lply:Alive() ) then return end
 
+    local remaining = math.max(0, deadline - CurTime())
     local count = GetGlobalInt("zb.coop.exitCount", 0)
-    local text = count .. " AT THE EXIT      NEXT MAP IN " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%02i:%02i")
+    local text = count .. " AT THE EXIT      NEXT MAP IN " .. string.FormattedTime(remaining, "%02i:%02i")
+    local color = colorAmber
 
-    DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(false), colorAmber, Scale(5))
+    if ( remaining <= COUNTDOWN_WARNING ) then
+        local pulse = 0.5 + 0.5 * math.cos((remaining % 1) * math.pi * 2)
+
+        color = Color(Lerp(pulse, colorAmber.r, colorLost.r), Lerp(pulse, colorAmber.g, colorLost.g), Lerp(pulse, colorAmber.b, colorLost.b))
+    end
+
+    DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(false), color, Scale(5))
+end
+
+--- Draws the name of a big enemy the squad has just seen for the first time, set wide in the bottom bar between two short rules.
+function MODE:DrawArrival()
+    local strength = GetArrivalHold()
+
+    if ( strength <= 0 ) then return end
+
+    local name = zb.coop.arrival.name
+    local w = ScrW()
+    local y = GetBarCentre(true)
+    local spacing = Scale(10)
+    local width = GetTrackedWidth(name, "ZB_CoopCine.Label", spacing)
+    local ruleWidth = math.Round(Scale(60) * strength)
+    local gap = Scale(24)
+
+    DrawTracked(name, "ZB_CoopCine.Label", w * 0.5, y, WithAlpha(colorInk, 255 * strength), spacing)
+
+    surface.SetDrawColor(colorAmber.r, colorAmber.g, colorAmber.b, 200 * strength)
+    surface.DrawRect(math.Round(w * 0.5 - width * 0.5 - gap - ruleWidth), math.Round(y), ruleWidth, 1)
+    surface.DrawRect(math.Round(w * 0.5 + width * 0.5 + gap), math.Round(y), ruleWidth, 1)
 end
 
 --- Draws what a dead player is waiting for, as a subtitle in the top bar: the exit, or their return to the squad, with the exit countdown once it runs.
@@ -855,6 +959,7 @@ function MODE:HUDPaint()
     self:DrawVehicleMarker()
     self:DrawExitStatus()
     self:DrawDeadStatus()
+    self:DrawArrival()
     self:DrawIntro()
     self:DrawResult()
 end
