@@ -100,6 +100,22 @@ local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "
 
 local cinematicGrade = CreateClientConVar("zb_coop_cinematic_grade", "1", true, false, "Grade the colours of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
 
+local filmGrain = CreateClientConVar("zb_coop_film_grain", "1", true, false, "Lay a light film grain over the picture in Half-Life 2 CO-OP", 0, 1)
+
+local softFocus = CreateClientConVar("zb_coop_soft_focus", "1", true, false, "Soften the top and bottom of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
+
+--- Side in pixels of the square of grain tiled over the screen.
+local GRAIN_SIZE = 256
+
+--- Times a second the grain moves, the frame rate of film.
+local GRAIN_RATE = 24
+
+--- Strength of the grain during play and during the cinematic moments, as the alpha of its specks.
+local GRAIN_PLAY = 7
+local GRAIN_CINEMATIC = 16
+
+local blurMaterial = Material("pp/blurscreen")
+
 ---@type table<string, table>
 local glyphCache = {}
 
@@ -479,6 +495,86 @@ local function DrawVignette(strength)
     end
 end
 
+---@type IMaterial|nil
+local grainMaterial
+
+local grainU, grainV, nextGrain = 0, 0, 0
+
+--- Paints a square of random light and dark specks into a render target once, and makes the material that tiles it over the screen.
+local function BuildGrain()
+    local texture = GetRenderTargetEx("zb_coop_grain", GRAIN_SIZE, GRAIN_SIZE, RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_NONE, 1, 0, IMAGE_FORMAT_RGBA8888)
+
+    render.PushRenderTarget(texture)
+    render.OverrideAlphaWriteEnable(true, true)
+    render.Clear(0, 0, 0, 0, true, true)
+    cam.Start2D()
+
+    for _ = 1, GRAIN_SIZE * GRAIN_SIZE * 0.12 do
+        local value = math.random(0, 1) * 255
+
+        surface.SetDrawColor(value, value, value, 255)
+        surface.DrawRect(math.random(0, GRAIN_SIZE - 1), math.random(0, GRAIN_SIZE - 1), 1, 1)
+    end
+
+    cam.End2D()
+    render.OverrideAlphaWriteEnable(false)
+    render.PopRenderTarget()
+
+    grainMaterial = CreateMaterial("zb_coop_grain", "UnlitGeneric", {
+        ["$basetexture"] = texture:GetName(),
+        ["$translucent"] = 1,
+        ["$vertexalpha"] = 1,
+        ["$vertexcolor"] = 1,
+    })
+end
+
+--- Tiles the grain over the screen, moving it to a new random place at the frame rate of film.
+---@param strength number From 0 to 1, how far the picture is in a cinematic moment.
+local function DrawGrain(strength)
+    if ( !filmGrain:GetBool() ) then return end
+
+    if ( !grainMaterial ) then
+        BuildGrain()
+    end
+
+    local now = RealTime()
+
+    if ( now >= nextGrain ) then
+        nextGrain = now + 1 / GRAIN_RATE
+        grainU, grainV = math.random(), math.random()
+    end
+
+    local w, h = ScrW(), ScrH()
+
+    surface.SetMaterial(grainMaterial)
+    surface.SetDrawColor(255, 255, 255, Lerp(strength, GRAIN_PLAY, GRAIN_CINEMATIC))
+    surface.DrawTexturedRectUV(0, 0, w, h, grainU, grainV, grainU + w / GRAIN_SIZE, grainV + h / GRAIN_SIZE)
+end
+
+--- Softens the top and bottom of the picture toward the letterbox, so the eye settles on the middle of the frame.
+---@param strength number From 0 to 1.
+local function DrawSoftFocus(strength)
+    if ( strength <= 0.01 or !softFocus:GetBool() ) then return end
+
+    DrawToyTown(2, ScrH() * 0.32 * strength)
+end
+
+--- Blurs the whole picture behind the closing credits.
+---@param strength number From 0 to 1.
+local function DrawBlur(strength)
+    if ( strength <= 0.01 or !softFocus:GetBool() ) then return end
+
+    surface.SetMaterial(blurMaterial)
+    surface.SetDrawColor(255, 255, 255, 255)
+
+    for pass = 1, 3 do
+        blurMaterial:SetFloat("$blur", pass / 3 * 4 * strength)
+        blurMaterial:Recompute()
+        render.UpdateScreenEffectTexture()
+        surface.DrawTexturedRect(-1, -1, ScrW() + 2, ScrH() + 2)
+    end
+end
+
 --- Grades the picture cooler and quieter, with a little more contrast, for the cinematic moments.
 ---@param strength number From 0 to 1.
 local function DrawGrade(strength)
@@ -502,7 +598,9 @@ function MODE:RenderScreenspaceEffects()
     local w, h = ScrW(), ScrH()
 
     DrawGrade(state.grade)
+    DrawSoftFocus(state.bars)
     DrawVignette(state.grade)
+    DrawGrain(state.grade)
 
     if ( state.black > 0 ) then
         surface.SetDrawColor(0, 0, 0, 255 * state.black)
@@ -878,6 +976,8 @@ function MODE:DrawResult()
     local centreX = w * 0.5
     local duration = zb.coop.CREDITS_TIME - zb.coop.RESULT_DELAY
     local drift = -Scale(26) * Smooth(elapsed / duration)
+
+    DrawBlur(Ramp(elapsed, 0, 2))
 
     if ( !result.bTransitionCued and elapsed >= duration - 2.6 ) then
         result.bTransitionCued = true
