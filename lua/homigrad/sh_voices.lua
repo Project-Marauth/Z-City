@@ -24,6 +24,14 @@ hg.voices.CLASS_SETS = {
     Combine = "combine_soldier",
 }
 
+--- Name of each voice set as the Q menu shows it.
+hg.voices.SET_NAMES = {
+    citizen_male = "Citizen",
+    citizen_female = "Citizen",
+    civil_protection = "Civil Protection",
+    combine_soldier = "Overwatch",
+}
+
 --- Player classes that cannot speak human lines at all.
 hg.voices.SILENT_CLASSES = {
     Gordon = true,
@@ -150,13 +158,17 @@ else
         return string.Trim(string.sub(text, 1, hg.voices.MAX_LABEL - 3)) .. "..."
     end
 
-    hook.Add("radialOptions", "hg.voices", function()
+    --- Returns the Talk entries of the local player's voice: one entry per situation, each opening Random followed by its lines.
+    ---@realm client
+    ---@return table[] options Entries in the Q menu's format, empty when the player cannot speak.
+    function hg.voices.BuildOptions()
         local set = hg.voices.GetSet(lply)
 
-        if ( !set ) then return end
+        if ( !set ) then return {} end
 
         local lines = hg.voices.lines[set]
         local bySituation = hg.voices.GetAvailable(set)
+        local options = {}
 
         for _, situation in ipairs(hg.voices.SITUATIONS) do
             local indices = bySituation[situation.key]
@@ -169,7 +181,7 @@ else
                 table.insert(labels, hg.voices.Label(lines[index][2]))
             end
 
-            hg.radialOptions[#hg.radialOptions + 1] = {
+            table.insert(options, {
                 function(_, choice)
                     local index = choice > 1 and indices[choice - 1] or indices[math.random(#indices)]
 
@@ -180,7 +192,67 @@ else
                 situation.name,
                 true,
                 labels,
-            }
+            })
         end
+
+        return options
+    end
+
+    --- Opens the voice box straight on the situations; returns whether there was anything to say.
+    ---@realm client
+    ---@return boolean bOpened
+    function hg.voices.OpenMenu()
+        local options = hg.voices.BuildOptions()
+
+        if ( #options == 0 or !ActionBox ) then return false end
+
+        ActionBox.Open(options)
+
+        return true
+    end
+
+    --- Speaks a random line of one situation at once, for binding to a key.
+    ---@realm client
+    ---@param key string Situation key, such as warn or greet.
+    function hg.voices.SayRandom(key)
+        local set = hg.voices.GetSet(lply)
+        local indices = set and hg.voices.GetAvailable(set)[key]
+
+        if ( indices and #indices > 0 ) then
+            hg.voices.Request(indices[math.random(#indices)])
+        end
+    end
+
+    --- Console command: hg_voices. Opens the voice box on its situations; bind it to a key for the quickest way in.
+    concommand.Add("hg_voices", function()
+        hg.voices.OpenMenu()
+    end)
+
+    --- Console command: hg_voice <situation>. Says a random line of greet, agree, disagree, question, warn, help, combat, taunt or misc straight away.
+    concommand.Add("hg_voice", function(_, _, args)
+        hg.voices.SayRandom(string.lower(tostring(args[1] or "")))
+    end, function(cmd)
+        local list = {}
+
+        for _, situation in ipairs(hg.voices.SITUATIONS) do
+            table.insert(list, cmd .. " " .. situation.key)
+        end
+
+        return list
+    end)
+
+    hook.Add("radialOptions", "4.voices", function()
+        local set = hg.voices.GetSet(lply)
+
+        if ( !set ) then return end
+
+        hg.radialOptions[#hg.radialOptions + 1] = {
+            function()
+                hg.voices.OpenMenu()
+
+                return -1
+            end,
+            "Voices\n" .. hg.voices.SET_NAMES[set],
+        }
     end)
 end
