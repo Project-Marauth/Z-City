@@ -25,9 +25,15 @@ zb.resilience.spreadSpawnModes = {
     rogue = true,
 }
 
---- Spread-out spawn positions for this map, built from its navmesh when the map loads.
+--- Spread-out spawn positions for this map, built from its navmesh once it has loaded.
 ---@type Vector[]
 zb.resilience.spreadSpawns = zb.resilience.spreadSpawns or {}
+
+--- Seconds between checks for the navmesh after the map loads, since it finishes loading after the map's entities.
+zb.resilience.NAVMESH_POLL_INTERVAL = 1
+
+--- How many times to check for the navmesh before giving up on a map that has none.
+zb.resilience.NAVMESH_POLL_ATTEMPTS = 30
 
 --- Entity classes counted as the map's own player spawns.
 ---@type string[]
@@ -196,8 +202,19 @@ function zb.resilience.HookRandomSpawn()
     end
 end
 
-hook.Add("InitPostEntity", "zb.resilience.GenerateSpawnPoints", function()
-    zb.resilience.GenerateSpawnPoints()
-    zb.resilience.BuildSpreadSpawns()
+--- Generates the spawn points and the spread-out spawns once the map's navmesh has finished loading, checking every second for a while.
+---@realm server
+function zb.resilience.PrepareSpawnsWhenNavmeshLoads()
+    timer.Create("zb.resilience.PrepareSpawns", zb.resilience.NAVMESH_POLL_INTERVAL, zb.resilience.NAVMESH_POLL_ATTEMPTS, function()
+        if ( !navmesh.IsLoaded() or #navmesh.GetAllNavAreas() == 0 ) then return end
+
+        timer.Remove("zb.resilience.PrepareSpawns")
+        zb.resilience.GenerateSpawnPoints()
+        zb.resilience.BuildSpreadSpawns()
+    end)
+end
+
+hook.Add("InitPostEntity", "zb.resilience.PrepareSpawns", function()
     zb.resilience.HookRandomSpawn()
+    zb.resilience.PrepareSpawnsWhenNavmeshLoads()
 end)
