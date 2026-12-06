@@ -32,8 +32,8 @@ local LETTERBOX_RATIO = 2.39
 
 --- Seconds into the round of each beat of the opening: the black lifts, the title leaves, the bars and the grade let go.
 local INTRO = {
-    blackFrom = 4,
-    blackTo = 7,
+    blackFrom = 5,
+    blackTo = 7.5,
     titleOutFrom = 7.5,
     titleOutTo = 8.5,
     roleFrom = 6.5,
@@ -77,10 +77,10 @@ end
 
 --- Creates the campaign's own fonts at the current resolution and forgets the measured text of the old ones.
 local function CreateFonts()
-    surface.CreateFont("ZB_CoopCine.Title", {font = "Roboto Light", size = Scale(62), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Title", {font = "Roboto Lt", size = Scale(62), weight = 300, antialias = true, extended = true})
     surface.CreateFont("ZB_CoopCine.Label", {font = "Roboto", size = Scale(19), weight = 500, antialias = true, extended = true})
-    surface.CreateFont("ZB_CoopCine.Subtitle", {font = "Roboto Light", size = Scale(28), weight = 300, antialias = true, extended = true})
-    surface.CreateFont("ZB_CoopCine.Credit", {font = "Roboto Light", size = Scale(26), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Subtitle", {font = "Roboto Lt", size = Scale(28), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Credit", {font = "Roboto Lt", size = Scale(26), weight = 300, antialias = true, extended = true})
     surface.CreateFont("ZB_CoopCine.Small", {font = "Roboto", size = Scale(15), weight = 400, antialias = true, extended = true})
 
     glyphCache = {}
@@ -295,7 +295,7 @@ local function GetCinematic()
     cinematicFrame = FrameNumber()
 
     local now = CurTime() - (zb.ROUND_START or CurTime())
-    local bDead = IsValid(lply) and !lply:Alive()
+    local bDead = IsValid(lply) and !lply:Alive() and lply:Team() != TEAM_SPECTATOR
     local target = zb.coop.result and 1 or (bDead and DEAD_HOLD or 0)
 
     hold = math.Approach(hold, target, FrameTime() / HOLD_TIME)
@@ -557,7 +557,7 @@ end
 function MODE:DrawExitStatus()
     local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
 
-    if ( deadline <= 0 or zb.coop.result ) then return end
+    if ( deadline <= 0 or zb.coop.result or !IsValid(lply) or !lply:Alive() ) then return end
 
     local count = GetGlobalInt("zb.coop.exitCount", 0)
     local text = count .. " AT THE EXIT      NEXT MAP IN " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%02i:%02i")
@@ -565,7 +565,7 @@ function MODE:DrawExitStatus()
     DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(false), colorAmber, Scale(5))
 end
 
---- Draws what a dead player is waiting for, as a subtitle in the top bar: the exit, or their return to the squad.
+--- Draws what a dead player is waiting for, as a subtitle in the top bar: the exit, or their return to the squad, with the exit countdown once it runs.
 function MODE:DrawDeadStatus()
     if ( !IsValid(lply) or lply:Alive() or zb.coop.result ) then return end
 
@@ -583,7 +583,15 @@ function MODE:DrawDeadStatus()
         text = remaining > 0 and ("Rejoining the squad in " .. string.FormattedTime(remaining, "%i:%02i")) or "Waiting for a squad member to rejoin."
     end
 
-    DrawShadowed(text, "ZB_CoopCine.Subtitle", ScrW() * 0.5, GetBarCentre(false), WithAlpha(colorInk, 230 * GetCinematic().bars), TEXT_ALIGN_CENTER)
+    local deadline = GetGlobalFloat("zb.coop.exitDeadline", 0)
+
+    if ( deadline > 0 ) then
+        text = text .. "   Next map in " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%i:%02i")
+    end
+
+    local alpha = 230 * math.min(GetCinematic().bars / (Smooth(DEAD_HOLD) * 0.8), 1)
+
+    DrawShadowed(text, "ZB_CoopCine.Subtitle", ScrW() * 0.5, GetBarCentre(false), WithAlpha(colorInk, alpha), TEXT_ALIGN_CENTER)
 end
 
 --- Draws the results of the map that just ended like closing credits: the outcome set wide, then each player's kills and deaths, with the time and what comes next in the bottom bar.
