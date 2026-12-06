@@ -40,6 +40,8 @@ local INTRO = {
     roleTo = 10,
     barsFrom = 10,
     barsTo = 12,
+    shotFrom = 5,
+    shotTo = 10,
     gradeTo = 13,
 }
 
@@ -99,6 +101,34 @@ local squadHalos = CreateClientConVar("zb_coop_squad_halos", "1", true, false, "
 local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "Show the marker pointing to the exit in Half-Life 2 CO-OP", 0, 1)
 
 local cinematicGrade = CreateClientConVar("zb_coop_cinematic_grade", "1", true, false, "Grade the colours of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
+
+local cinematicCamera = CreateClientConVar("zb_coop_cinematic_camera", "1", true, false, "Fly the camera in at the start of a map and pull it away behind the closing credits in Half-Life 2 CO-OP", 0, 1)
+
+--- Directions the opening shot tries around the player's aim, in degrees of yaw, the straightest first.
+local SHOT_OFFSETS = {0, -25, 25, -45, 45}
+
+--- Pitch the opening shot rises at from the player's eyes, negative being up.
+local SHOT_PITCH = -22
+
+--- Farthest the opening shot starts from the player's eyes, and the shortest flight worth taking.
+local SHOT_REACH = 720
+local SHOT_MIN = 160
+
+--- Directions the closing shot tries for its crane up and back, as pitch and yaw away from the view.
+local CRANE_DIRECTIONS = {
+    {pitch = -35, yaw = 180},
+    {pitch = -35, yaw = 150},
+    {pitch = -35, yaw = 210},
+    {pitch = -80, yaw = 180},
+}
+
+--- Farthest the closing shot cranes away from where the view was, and the shortest crane worth taking.
+local CRANE_REACH = 520
+local CRANE_MIN = 80
+
+--- Half size of the box the camera's path is traced with, and how far the camera keeps from what the trace hits.
+local CAMERA_HULL = Vector(10, 10, 10)
+local CAMERA_MARGIN = 24
 
 local filmGrain = CreateClientConVar("zb_coop_grain", "0", true, false, "Lay a light film grain over the picture in Half-Life 2 CO-OP", 0, 1)
 
@@ -225,6 +255,11 @@ net.Receive("zb.coop.result", function()
     end
 
     zb.coop.result = result
+
+    if ( zb.coop.lastViewOrigin ) then
+        result.viewOrigin = zb.coop.lastViewOrigin
+        result.viewAngles = zb.coop.lastViewAngles
+    end
 
     PlayCue(result.bCompleted and SOUNDS.complete or SOUNDS.lost, 0.7)
 
@@ -1060,6 +1095,11 @@ function MODE:DrawResult()
 end
 
 function MODE:HUDPaint()
+    if ( !zb.coop.result ) then
+        zb.coop.lastViewOrigin = EyePos()
+        zb.coop.lastViewAngles = EyeAngles()
+    end
+
     self:DrawWaiting()
     self:DrawExitMarker()
     self:DrawFreemanMarker()
@@ -1079,6 +1119,193 @@ function MODE:RoundStart()
         hmcdEndMenu = nil
     end
 end
+
+--- Returns whether the round being played is the campaign.
+---@return boolean
+local function IsCoop()
+    local round = CurrentRound and CurrentRound()
+
+    return round != nil and round.name == "coop"
+end
+
+--- Returns whether an entity stops the camera: the world and props do, players and bodies do not.
+---@param ent Entity
+---@return boolean
+local function CameraFilter(ent)
+    return !ent:IsPlayer() and !ent:IsRagdoll()
+end
+
+--- Returns how far the camera can travel from a point in a direction before it comes too close to something solid.
+---@param from Vector
+---@param direction Vector
+---@param reach number
+---@return number
+local function TraceCamera(from, direction, reach)
+    local tr = util.TraceHull({
+        start = from,
+        endpos = from + direction * reach,
+        mins = -CAMERA_HULL,
+        maxs = CAMERA_HULL,
+        mask = MASK_SOLID,
+        filter = CameraFilter,
+    })
+
+    if ( tr.StartSolid ) then return 0 end
+
+    return tr.Fraction * reach - CAMERA_MARGIN
+end
+
+--- Plans the opening shot: a point up and ahead of the player's eyes with a clear straight line back to them, and an angle looking out over the way ahead, so the player stays behind the lens the whole flight; nil when there is no room for one.
+---@param eye Vector
+---@param angles Angle
+---@return table|nil
+local function PlanOpeningShot(eye, angles)
+    local best, bestScore
+
+    for _, offset in ipairs(SHOT_OFFSETS) do
+        local direction = Angle(SHOT_PITCH, angles.y + offset, 0):Forward()
+        local distance = TraceCamera(eye, direction, SHOT_REACH)
+        local score = distance - math.abs(offset) * 3
+
+        if ( distance >= SHOT_MIN and (!bestScore or score > bestScore) ) then
+            best = eye + direction * distance
+            bestScore = score
+        end
+    end
+
+    if ( !best ) then return end
+
+    local ahead = eye + Angle(0, angles.y, 0):Forward() * (best:Distance(eye) + 520) - Vector(0, 0, 48)
+
+    return {start = best, angles = (ahead - best):Angle()}
+end
+
+local openingShot = {}
+
+--- Returns where the camera is during the opening shot, flying back along its planned line into the player's eyes; nothing outside the shot or when it has no plan.
+---@param origin Vector Where the player's own view is.
+---@param angles Angle
+---@return Vector|nil origin
+---@return Angle|nil angles
+local function GetOpeningView(origin, angles)
+    if ( !cinematicCamera:GetBool() or !zb.coop.introStart ) then return end
+
+    local now = CurTime() - zb.coop.introStart
+
+    if ( now < INTRO.shotFrom or now > INTRO.shotTo ) then return end
+
+    if ( openingShot.opening != zb.coop.introStart ) then
+        openingShot.opening = zb.coop.introStart
+        openingShot.plan = now < INTRO.shotFrom + 0.5 and IsValid(lply) and lply:Alive() and PlanOpeningShot(origin, angles) or nil
+    end
+
+    local plan = openingShot.plan
+
+    if ( !plan ) then return end
+
+    local fraction = Smooth((now - INTRO.shotFrom) / (INTRO.shotTo - INTRO.shotFrom))
+
+    return LerpVector(fraction, plan.start, origin), LerpAngle(fraction, plan.angles, angles)
+end
+
+--- Returns whether the opening shot is flying right now.
+---@return boolean
+local function IsOpeningShotActive()
+    if ( !openingShot.plan or openingShot.opening != zb.coop.introStart ) then return false end
+
+    local now = CurTime() - zb.coop.introStart
+
+    return now >= INTRO.shotFrom and now <= INTRO.shotTo
+end
+
+--- Plans the closing shot: a crane up and back from where the view was when the map ended, keeping its eye on the spot the view looked at; nil when there is no room for one.
+---@param origin Vector
+---@param angles Angle
+---@return table|nil
+local function PlanClosingShot(origin, angles)
+    local best, bestDistance
+
+    for _, direction in ipairs(CRANE_DIRECTIONS) do
+        local forward = Angle(direction.pitch, angles.y + direction.yaw, 0):Forward()
+        local distance = TraceCamera(origin, forward, CRANE_REACH)
+
+        if ( distance >= CRANE_MIN and (!bestDistance or distance > bestDistance) ) then
+            best = origin + forward * distance
+            bestDistance = distance
+        end
+    end
+
+    if ( !best ) then return end
+
+    return {
+        from = origin,
+        fromAngles = angles,
+        to = best,
+        focus = origin + angles:Forward() * 160,
+    }
+end
+
+--- Returns the closing shot's view while the credits play and the player is dead, craning away from where the view was when the map ended; nothing otherwise.
+---@param fov number
+---@return table|nil
+local function GetClosingView(fov)
+    local result = zb.coop.result
+
+    if ( !result or !result.viewOrigin or !cinematicCamera:GetBool() or !IsValid(lply) or lply:Alive() ) then return end
+
+    if ( result.shot == nil ) then
+        result.shot = PlanClosingShot(result.viewOrigin, result.viewAngles) or false
+    end
+
+    local shot = result.shot
+
+    if ( !shot ) then return end
+
+    local fraction = Smooth((RealTime() - result.receivedAt) / (zb.coop.CREDITS_TIME - zb.coop.RESULT_DELAY))
+    local origin = LerpVector(fraction, shot.from, shot.to)
+
+    return {
+        origin = origin,
+        angles = LerpAngle(fraction, shot.fromAngles, (shot.focus - origin):Angle()),
+        fov = fov,
+    }
+end
+
+hook.Add("PostPostHGCalcView", "zb.coop.OpeningShot", function(_, view)
+    if ( !IsCoop() ) then return end
+
+    local origin, angles = GetOpeningView(view.origin, view.angles)
+
+    if ( !origin ) then return end
+
+    view.origin = origin
+    view.angles = angles
+
+    return view
+end)
+
+hook.Add("CalcView", "zb.coop.OpeningShot", function(_, origin, angles, fov)
+    if ( !IsCoop() ) then return end
+
+    local shotOrigin, shotAngles = GetOpeningView(origin, angles)
+
+    if ( !shotOrigin ) then return end
+
+    return {origin = shotOrigin, angles = shotAngles, fov = fov}
+end)
+
+hook.Add("CreateMove", "zb.coop.OpeningShot", function(cmd)
+    if ( !IsCoop() or !IsOpeningShotActive() ) then return end
+
+    cmd:ClearMovement()
+    cmd:RemoveKey(bit.bor(IN_ATTACK, IN_ATTACK2, IN_JUMP, IN_DUCK, IN_USE, IN_RELOAD))
+end)
+
+hook.Add("ZB_SpectatorView", "zb.coop.ClosingShot", function(_, _, _, fov)
+    if ( !IsCoop() ) then return end
+
+    return GetClosingView(fov)
+end)
 
 hook.Add("PreDrawHalos", "zb.coop.SquadHalos", function()
     if ( !squadHalos:GetBool() or !IsValid(lply) or lply.PlayerClassName != "Gordon" or !lply:Alive() ) then return end

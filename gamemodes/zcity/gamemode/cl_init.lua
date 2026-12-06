@@ -122,6 +122,12 @@ end)
 
 hook.Add("HG_CalcView", "zzzzzzzUwU", function(ply, pos, angles, fov)
 	if not lply:Alive() then
+		local cinematicView = hook.Run("ZB_SpectatorView", ply, pos, angles, fov)
+
+		if cinematicView then
+			return cinematicView
+		end
+
 		if lply:KeyDown(IN_ATTACK) then
 			if not keydownattack then
 				keydownattack = true
