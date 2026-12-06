@@ -15,7 +15,9 @@ local COLOR_ALIVE = Color(235, 235, 235)
 local COLOR_CORPSE = Color(150, 150, 150)
 local COLOR_OUTLINE = Color(0, 0, 0)
 
-local adminInfo = {players = {}, corpses = {}}
+-- Kept on zb so a live Lua refresh does not forget who had which role until the next change arrives.
+zb.HaloAdminInfo = zb.HaloAdminInfo or {players = {}, corpses = {}}
+local adminInfo = zb.HaloAdminInfo
 
 net.Receive("ZB_HaloAdminInfo", function()
 	local len = net.ReadUInt(32)
