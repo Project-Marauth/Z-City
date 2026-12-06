@@ -58,6 +58,7 @@ ActionBox.HOOK_CATEGORIES = {
     spear = "crafting",
     ["4"] = "talk",
     ["7"] = "talk",
+    ["4.voices"] = "talk",
     CommanderSupportOptions = "role",
     CommanderSupplyMenu = "role",
     CMB_Airstrike = "role",
@@ -68,6 +69,7 @@ ActionBox.HOOK_CATEGORIES = {
 ---@type table<string, boolean>
 ActionBox.QUICK_HOOKS = {
     ["4"] = true,
+    ["4.voices"] = true,
     ReloadOnFloor = true,
     ["77"] = true,
 }
