@@ -22,6 +22,9 @@ zb.coop.ARRIVAL_INTERVAL = 0.5
 --- Farthest a big enemy can be from a squad member and still count as arriving in view.
 zb.coop.ARRIVAL_RANGE = 5000
 
+--- Seconds into the round before arrivals are announced, so they never share the screen with the opening.
+zb.coop.ARRIVAL_GRACE = 12
+
 --- How far off a squad member's aim a big enemy can be and still count as seen, as the cosine of the angle.
 zb.coop.ARRIVAL_CONE = 0.6
 
@@ -68,7 +71,7 @@ end
 function zb.coop.ThinkArrivals()
     local now = CurTime()
 
-    if ( now < zb.coop.nextArrivalScan ) then return end
+    if ( now < zb.coop.nextArrivalScan or now < (zb.ROUND_START or 0) + zb.coop.ARRIVAL_GRACE ) then return end
 
     zb.coop.nextArrivalScan = now + zb.coop.ARRIVAL_INTERVAL
 
