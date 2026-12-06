@@ -100,7 +100,7 @@ local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "
 
 local cinematicGrade = CreateClientConVar("zb_coop_cinematic_grade", "1", true, false, "Grade the colours of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
 
-local filmGrain = CreateClientConVar("zb_coop_film_grain", "1", true, false, "Lay a light film grain over the picture in Half-Life 2 CO-OP", 0, 1)
+local filmGrain = CreateClientConVar("zb_coop_grain", "0", true, false, "Lay a light film grain over the picture in Half-Life 2 CO-OP", 0, 1)
 
 local castShown = CreateClientConVar("zb_coop_cast_shown", "0", false, false, "Whether this game session has already credited the squad in a Half-Life 2 CO-OP opening", 0, 1)
 
