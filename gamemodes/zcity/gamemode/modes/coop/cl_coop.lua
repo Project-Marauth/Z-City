@@ -5,14 +5,20 @@ local MODE = MODE
 zb = zb or {}
 zb.coop = zb.coop or {}
 
---- Accent colour of the campaign's screens.
-local colorAccent = Color(255, 134, 44)
+--- Warm off-white of the campaign's titles and credits.
+local colorInk = Color(236, 230, 218)
+
+--- Muted amber of small headings, the one accent of the campaign's screens.
+local colorAmber = Color(212, 158, 88)
 
 --- Colour of secondary text.
-local colorDim = Color(200, 200, 200)
+local colorAsh = Color(158, 154, 146)
+
+--- Colour of the title when the squad is lost.
+local colorLost = Color(196, 84, 72)
 
 --- Colour of the marker over Freeman, the orange of his suit.
-local colorFreeman = Color(255, 176, 60, 220)
+local colorFreeman = Color(226, 150, 70)
 
 --- Halo colours Freeman sees on the squad, from the worst condition up: the status palette's red, orange and green.
 local CONDITION_COLORS = {
@@ -21,20 +27,69 @@ local CONDITION_COLORS = {
     {limit = math.huge, color = Color(82, 199, 133)},
 }
 
---- Background of the results panel.
-local colorPanel = Color(12, 12, 12, 225)
+--- Aspect ratio the letterbox frames the screen to.
+local LETTERBOX_RATIO = 2.39
 
---- Seconds the intro card stays up after the round starts.
-local INTRO_TIME = 8.5
+--- Seconds into the round of each beat of the opening: the black lifts, the title leaves, the bars and the grade let go.
+local INTRO = {
+    blackFrom = 4,
+    blackTo = 7,
+    titleOutFrom = 7.5,
+    titleOutTo = 8.5,
+    roleFrom = 6.5,
+    roleTo = 10,
+    barsFrom = 10,
+    barsTo = 12,
+    gradeTo = 13,
+}
 
---- How many units make one metre on the exit marker.
+--- Seconds the letterbox takes to close in or open when a player dies, respawns or the map ends.
+local HOLD_TIME = 1.6
+
+--- How far the letterbox and grade close in while a dead player waits to rejoin, lighter than the end of a map so the long wait stays easy on the eye.
+local DEAD_HOLD = 0.6
+
+--- How many units make one metre on the markers.
 local UNITS_PER_METRE = 52.49
+
+--- Chapter numbers as words, for the chapter card.
+local NUMBER_WORDS = {"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN"}
 
 local freemanMarker = CreateClientConVar("zb_coop_freeman_marker", "1", true, false, "Show the marker over Freeman in Half-Life 2 CO-OP", 0, 1)
 
 local squadHalos = CreateClientConVar("zb_coop_squad_halos", "1", true, false, "As Freeman in Half-Life 2 CO-OP, outline the squad in colours that show how hurt they are", 0, 1)
 
 local exitMarker = CreateClientConVar("zb_coop_exit_marker", "1", true, false, "Show the marker pointing to the exit in Half-Life 2 CO-OP", 0, 1)
+
+local cinematicGrade = CreateClientConVar("zb_coop_cinematic_grade", "1", true, false, "Grade the colours of the picture during the cinematic moments of Half-Life 2 CO-OP", 0, 1)
+
+---@type table<string, table>
+local glyphCache = {}
+
+local glyphCacheSize = 0
+
+--- Returns a size in pixels scaled from a 1080p screen.
+---@param px number
+---@return number
+local function Scale(px)
+    return math.Round(px * ScrH() / 1080)
+end
+
+--- Creates the campaign's own fonts at the current resolution and forgets the measured text of the old ones.
+local function CreateFonts()
+    surface.CreateFont("ZB_CoopCine.Title", {font = "Roboto Light", size = Scale(62), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Label", {font = "Roboto", size = Scale(19), weight = 500, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Subtitle", {font = "Roboto Light", size = Scale(28), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Credit", {font = "Roboto Light", size = Scale(26), weight = 300, antialias = true, extended = true})
+    surface.CreateFont("ZB_CoopCine.Small", {font = "Roboto", size = Scale(15), weight = 400, antialias = true, extended = true})
+
+    glyphCache = {}
+    glyphCacheSize = 0
+end
+
+CreateFonts()
+
+hook.Add("OnScreenSizeChanged", "zb.coop.CinematicFonts", CreateFonts)
 
 if ( IsValid(hmcdEndMenu) ) then
     hmcdEndMenu:Remove()
@@ -80,6 +135,24 @@ local function WithAlpha(color, alpha)
     return Color(color.r, color.g, color.b, alpha)
 end
 
+--- Eases a value between 0 and 1 so it starts and settles gently.
+---@param fraction number
+---@return number
+local function Smooth(fraction)
+    fraction = math.Clamp(fraction, 0, 1)
+
+    return fraction * fraction * (3 - 2 * fraction)
+end
+
+--- Returns how far a moment is through an eased ramp from one time to another, from 0 before it to 1 after it.
+---@param now number
+---@param from number
+---@param to number
+---@return number
+local function Ramp(now, from, to)
+    return Smooth((now - from) / (to - from))
+end
+
 --- Returns the title lines of a map: the chapter heading and its name, or a plain campaign heading off the Half-Life 2 maps.
 ---@param map string|nil
 ---@return string heading
@@ -88,19 +161,227 @@ local function GetChapterTitle(map)
     local number, name = zb.coop.GetChapter(map)
 
     if ( number ) then
-        return "CHAPTER " .. number, string.upper(name)
+        return "CHAPTER " .. (NUMBER_WORDS[number] or number), string.upper(name)
     end
 
     return "CAMPAIGN", string.upper(map or game.GetMap())
 end
 
+--- Returns the characters of a text in a font with their widths, measured once and kept.
+---@param text string
+---@param font string
+---@return table glyphs Each with char and width, plus the height of the line.
+local function GetGlyphs(text, font)
+    local key = font .. "\0" .. text
+    local glyphs = glyphCache[key]
+
+    if ( glyphs ) then return glyphs end
+
+    if ( glyphCacheSize > 256 ) then
+        glyphCache = {}
+        glyphCacheSize = 0
+    end
+
+    surface.SetFont(font)
+
+    local _, height = surface.GetTextSize("W")
+
+    glyphs = {height = height, total = 0}
+
+    for _, code in utf8.codes(text) do
+        local char = utf8.char(code)
+        local width = surface.GetTextSize(char)
+
+        table.insert(glyphs, {char = char, width = width})
+        glyphs.total = glyphs.total + width
+    end
+
+    glyphCache[key] = glyphs
+    glyphCacheSize = glyphCacheSize + 1
+
+    return glyphs
+end
+
+--- Returns the width of a text drawn with extra space between its letters.
+---@param text string
+---@param font string
+---@param spacing number Pixels added after every letter but the last.
+---@return number
+local function GetTrackedWidth(text, font, spacing)
+    local glyphs = GetGlyphs(text, font)
+
+    return glyphs.total + spacing * math.max(#glyphs - 1, 0)
+end
+
+--- Draws a text with extra space between its letters, the way film titles are set, with a soft shadow under it.
+---@param text string
+---@param font string
+---@param x number
+---@param y number Centre of the line.
+---@param color Color
+---@param spacing number Pixels added after every letter but the last.
+---@param alignX number|nil TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER or TEXT_ALIGN_RIGHT, centred when left out.
+local function DrawTracked(text, font, x, y, color, spacing, alignX)
+    if ( color.a <= 0 ) then return end
+
+    local glyphs = GetGlyphs(text, font)
+    local width = glyphs.total + spacing * math.max(#glyphs - 1, 0)
+    local startX = x - width * 0.5
+
+    if ( alignX == TEXT_ALIGN_LEFT ) then
+        startX = x
+    elseif ( alignX == TEXT_ALIGN_RIGHT ) then
+        startX = x - width
+    end
+
+    local textY = math.Round(y - glyphs.height * 0.5)
+    local shadow = math.max(1, Scale(2))
+
+    surface.SetFont(font)
+
+    for pass = 1, 2 do
+        local offset = pass == 1 and shadow or 0
+        local cursor = startX
+
+        if ( pass == 1 ) then
+            surface.SetTextColor(0, 0, 0, color.a * 0.45)
+        else
+            surface.SetTextColor(color.r, color.g, color.b, color.a)
+        end
+
+        for _, glyph in ipairs(glyphs) do
+            surface.SetTextPos(math.Round(cursor + offset), textY + offset)
+            surface.DrawText(glyph.char)
+            cursor = cursor + glyph.width + spacing
+        end
+    end
+end
+
+--- Draws a plain line of text with a soft shadow under it.
+---@param text string
+---@param font string
+---@param x number
+---@param y number
+---@param color Color
+---@param alignX number
+local function DrawShadowed(text, font, x, y, color, alignX)
+    if ( color.a <= 0 ) then return end
+
+    local shadow = math.max(1, Scale(2))
+
+    draw.SimpleText(text, font, x + shadow, y + shadow, Color(0, 0, 0, color.a * 0.45), alignX, TEXT_ALIGN_CENTER)
+    draw.SimpleText(text, font, x, y, color, alignX, TEXT_ALIGN_CENTER)
+end
+
+--- Returns the height of one letterbox bar when fully closed in.
+---@return number
+local function GetBarHeight()
+    local w, h = ScrW(), ScrH()
+
+    return math.max((h - w / LETTERBOX_RATIO) * 0.5, h * 0.08)
+end
+
+local hold = 0
+
+local cinematicFrame = -1
+
+local cinematic = {bars = 0, grade = 0, black = 0, intro = 0}
+
+--- Works out once a frame how far the picture is framed: the letterbox, the colour grade and the black of the opening, from the round's opening and from whether the player is dead or the map has ended.
+---@return table cinematic With bars, grade and black from 0 to 1, and intro, the seconds since the round started.
+local function GetCinematic()
+    if ( cinematicFrame == FrameNumber() ) then return cinematic end
+
+    cinematicFrame = FrameNumber()
+
+    local now = CurTime() - (zb.ROUND_START or CurTime())
+    local bDead = IsValid(lply) and !lply:Alive()
+    local target = zb.coop.result and 1 or (bDead and DEAD_HOLD or 0)
+
+    hold = math.Approach(hold, target, FrameTime() / HOLD_TIME)
+
+    local held = Smooth(hold)
+
+    cinematic.intro = now
+    cinematic.black = 1 - Ramp(now, INTRO.blackFrom, INTRO.blackTo)
+    cinematic.bars = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.barsTo), held)
+    cinematic.grade = math.max(1 - Ramp(now, INTRO.barsFrom, INTRO.gradeTo), held)
+
+    return cinematic
+end
+
+--- Darkens the edges of the screen with stacked bands, so the picture falls off toward its frame.
+---@param strength number From 0 to 1.
+local function DrawVignette(strength)
+    if ( strength <= 0 ) then return end
+
+    local w, h = ScrW(), ScrH()
+    local steps = 20
+    local depthX, depthY = w * 0.22, h * 0.26
+
+    for i = 1, steps do
+        local fraction = i / steps
+        local alpha = 14 * strength * (1 - fraction) ^ 2
+
+        surface.SetDrawColor(0, 0, 0, alpha)
+
+        local x = math.Round(depthX * fraction)
+        local y = math.Round(depthY * fraction)
+
+        surface.DrawRect(0, 0, x, h)
+        surface.DrawRect(w - x, 0, x, h)
+        surface.DrawRect(x, 0, w - x * 2, y)
+        surface.DrawRect(x, h - y, w - x * 2, y)
+    end
+end
+
+--- Grades the picture cooler and quieter, with a little more contrast, for the cinematic moments.
+---@param strength number From 0 to 1.
+local function DrawGrade(strength)
+    if ( strength <= 0 or !cinematicGrade:GetBool() ) then return end
+
+    DrawColorModify({
+        ["$pp_colour_addr"] = 0,
+        ["$pp_colour_addg"] = 0.002 * strength,
+        ["$pp_colour_addb"] = 0.012 * strength,
+        ["$pp_colour_brightness"] = -0.025 * strength,
+        ["$pp_colour_contrast"] = 1 + 0.12 * strength,
+        ["$pp_colour_colour"] = 1 - 0.32 * strength,
+        ["$pp_colour_mulr"] = 0,
+        ["$pp_colour_mulg"] = 0,
+        ["$pp_colour_mulb"] = 0,
+    })
+end
+
 function MODE:RenderScreenspaceEffects()
-    if ( zb.ROUND_START + 7.5 < CurTime() ) then return end
+    local state = GetCinematic()
+    local w, h = ScrW(), ScrH()
 
-    local fade = math.Clamp(zb.ROUND_START + 7.5 - CurTime(), 0, 1)
+    DrawGrade(state.grade)
+    DrawVignette(state.grade)
 
-    surface.SetDrawColor(0, 0, 0, 255 * fade)
-    surface.DrawRect(-1, -1, ScrW() + 1, ScrH() + 1)
+    if ( state.black > 0 ) then
+        surface.SetDrawColor(0, 0, 0, 255 * state.black)
+        surface.DrawRect(-1, -1, w + 2, h + 2)
+    end
+
+    if ( state.bars > 0 ) then
+        local barH = math.Round(GetBarHeight() * state.bars)
+
+        surface.SetDrawColor(0, 0, 0, 255)
+        surface.DrawRect(-1, -1, w + 2, barH + 1)
+        surface.DrawRect(-1, h - barH, w + 2, barH + 1)
+    end
+end
+
+--- Returns the centre of the top or bottom letterbox bar as it stands, or a place near the edge when the bars are open.
+---@param bBottom boolean
+---@return number
+local function GetBarCentre(bBottom)
+    local h = ScrH()
+    local centre = math.max(GetBarHeight() * GetCinematic().bars * 0.5, h * 0.05)
+
+    return bBottom and h - centre or centre
 end
 
 --- Draws the countdown shown while the first round waits for players to load in.
@@ -109,32 +390,67 @@ function MODE:DrawWaiting()
 
     if ( startTimer <= CurTime() ) then return end
 
-    draw.SimpleText("WAITING FOR PLAYERS  " .. string.FormattedTime(startTimer - CurTime(), "%02i:%02i"), "ZB_HomicideMediumLarge", ScrW() * 0.5, ScrH() * 0.1, colorAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    local text = "WAITING FOR THE SQUAD   " .. string.FormattedTime(startTimer - CurTime(), "%02i:%02i")
+
+    DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(true), colorAmber, Scale(6))
 end
 
---- Draws the chapter card at the start of a map: chapter, map, role and objective.
+--- Draws the chapter card of the opening: the chapter set wide over black, the map beneath it, then the player's part in the bottom bar as the picture comes up.
 function MODE:DrawIntro()
-    if ( zb.ROUND_START + INTRO_TIME < CurTime() or !lply:Alive() ) then return end
+    local now = GetCinematic().intro
 
-    zb.RemoveFade()
+    if ( now > INTRO.roleTo or zb.coop.result ) then return end
 
-    local alpha = 255 * math.Clamp(zb.ROUND_START + INTRO_TIME - 0.5 - CurTime(), 0, 1)
-    local heading, title = GetChapterTitle()
+    if ( now < INTRO.blackTo ) then
+        zb.RemoveFade()
+    end
+
     local w, h = ScrW(), ScrH()
+    local out = 1 - Ramp(now, INTRO.titleOutFrom, INTRO.titleOutTo)
+    local heading, title = GetChapterTitle()
+    local centreY = h * 0.47
 
-    draw.SimpleText(heading, "ZB_HomicideMedium", w * 0.5, h * 0.08, WithAlpha(colorAccent, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    draw.SimpleText(title, "ZB_HomicideLarge", w * 0.5, h * 0.13, WithAlpha(color_white, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    draw.SimpleText(game.GetMap(), "ZB_InterfaceSmall", w * 0.5, h * 0.18, WithAlpha(colorDim, alpha * 0.7), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    local headingAlpha = 255 * Ramp(now, 0.8, 2) * out
+
+    DrawTracked(heading, "ZB_CoopCine.Label", w * 0.5, centreY - Scale(58), WithAlpha(colorAmber, headingAlpha), Scale(9))
+
+    local titleAlpha = 255 * Ramp(now, 1.6, 3.2) * out
+    local spacing = Scale(10) + Scale(6) * math.Clamp(now / INTRO.titleOutTo, 0, 1)
+    local maxWidth = w * 0.84
+    local titleWidth = GetTrackedWidth(title, "ZB_CoopCine.Title", spacing)
+
+    if ( titleWidth > maxWidth ) then
+        spacing = math.max(0, spacing - (titleWidth - maxWidth) / math.max(utf8.len(title) - 1, 1))
+        titleWidth = GetTrackedWidth(title, "ZB_CoopCine.Title", spacing)
+    end
+
+    DrawTracked(title, "ZB_CoopCine.Title", w * 0.5, centreY, WithAlpha(colorInk, titleAlpha), spacing)
+
+    local ruleWidth = math.Round(math.min(titleWidth, w * 0.5) * 0.5 * Ramp(now, 1.2, 3))
+
+    if ( ruleWidth > 0 ) then
+        surface.SetDrawColor(colorInk.r, colorInk.g, colorInk.b, 110 * out)
+        surface.DrawRect(math.Round(w * 0.5 - ruleWidth * 0.5), math.Round(centreY + Scale(44)), ruleWidth, 1)
+    end
+
+    local mapAlpha = 200 * Ramp(now, 3, 4.2) * out
+
+    DrawTracked(string.upper(game.GetMap()), "ZB_CoopCine.Small", w * 0.5, centreY + Scale(70), WithAlpha(colorAsh, mapAlpha), Scale(5))
+
+    if ( !IsValid(lply) or !lply:Alive() ) then return end
+
+    local roleAlpha = 255 * Ramp(now, INTRO.roleFrom, INTRO.roleFrom + 1) * (1 - Ramp(now, INTRO.roleTo - 1, INTRO.roleTo))
+
+    if ( roleAlpha <= 0 ) then return end
 
     local role = lply.role
     local roleName = role and role.name or "Rebel"
-    local roleColor = role and role.color or colorAccent
-
-    draw.SimpleText("You are " .. roleName, "ZB_HomicideMediumLarge", w * 0.5, h * 0.5, WithAlpha(roleColor, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
+    local roleColor = role and role.color or colorAmber
     local objective = lply.PlayerClassName == "Gordon" and "Lead the squad to the exit." or "Stay with Freeman and reach the exit."
+    local barY = GetBarCentre(true)
 
-    draw.SimpleText(objective, "ZB_HomicideMedium", w * 0.5, h * 0.88, WithAlpha(colorDim, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+    DrawTracked(string.upper(roleName), "ZB_CoopCine.Label", w * 0.5, barY - Scale(18), WithAlpha(roleColor, roleAlpha), Scale(7))
+    DrawShadowed(objective, "ZB_CoopCine.Subtitle", w * 0.5, barY + Scale(14), WithAlpha(colorInk, roleAlpha * 0.9), TEXT_ALIGN_CENTER)
 end
 
 --- Draws a small diamond.
@@ -168,12 +484,16 @@ local function DrawChevron(x, y, size, color)
     })
 end
 
---- Draws a marker on a point in the world with its name and distance, held at the edge of the screen when the point is off it.
+--- Draws a quiet marker on a point in the world with its name and distance, held at the edge of the screen when the point is off it, and faded out while the picture is framed.
 ---@param pos Vector
 ---@param label string
 ---@param shape function DrawDiamond or DrawChevron.
 ---@param color Color
 local function DrawWorldMarker(pos, label, shape, color)
+    local fade = 1 - GetCinematic().bars
+
+    if ( fade <= 0.01 ) then return end
+
     local eye = EyePos()
     local angles = EyeAngles()
     local direction = (pos - eye):GetNormalized()
@@ -191,11 +511,12 @@ local function DrawWorldMarker(pos, label, shape, color)
     end
 
     local metres = math.Round(eye:Distance(pos) / UNITS_PER_METRE)
-    local size = math.max(5, math.Round(h * 0.008))
+    local size = math.max(4, Scale(7))
+    local alpha = color.a * fade
 
-    shape(x, y, size + 2, Color(0, 0, 0, 140))
-    shape(x, y, size, color)
-    draw.SimpleTextOutlined(label .. "  " .. metres .. " m", "ZB_InterfaceSmall", x, y + size + 4, Color(255, 255, 255, 190), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP, 1, Color(0, 0, 0, 140))
+    shape(x, y, size + 2, Color(0, 0, 0, 110 * fade))
+    shape(x, y, size, WithAlpha(color, alpha))
+    DrawTracked(label .. "  " .. metres .. " M", "ZB_CoopCine.Small", x, y + size + Scale(12), WithAlpha(colorInk, 200 * fade), Scale(3))
 end
 
 --- Draws the marker pointing to the exit.
@@ -206,7 +527,7 @@ function MODE:DrawExitMarker()
 
     if ( exitPos == vector_origin ) then return end
 
-    DrawWorldMarker(exitPos, "EXIT", DrawDiamond, WithAlpha(colorAccent, 210))
+    DrawWorldMarker(exitPos, "EXIT", DrawDiamond, WithAlpha(colorInk, 200))
 end
 
 --- Draws the marker over Freeman for the rest of the squad, following him smoothly while he is in view and from the server's updates when he is too far away.
@@ -229,7 +550,7 @@ function MODE:DrawFreemanMarker()
 
     if ( pos == vector_origin or pos:DistToSqr(EyePos()) < 150 * 150 ) then return end
 
-    DrawWorldMarker(pos, "FREEMAN", DrawChevron, colorFreeman)
+    DrawWorldMarker(pos, "FREEMAN", DrawChevron, WithAlpha(colorFreeman, 220))
 end
 
 --- Draws the exit countdown once someone has reached the exit.
@@ -239,14 +560,14 @@ function MODE:DrawExitStatus()
     if ( deadline <= 0 or zb.coop.result ) then return end
 
     local count = GetGlobalInt("zb.coop.exitCount", 0)
-    local text = count .. " at the exit   |   next map in " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%02i:%02i")
+    local text = count .. " AT THE EXIT      NEXT MAP IN " .. string.FormattedTime(math.max(0, deadline - CurTime()), "%02i:%02i")
 
-    draw.SimpleTextOutlined(text, "ZB_InterfaceMedium", ScrW() * 0.5, ScrH() * 0.04, colorAccent, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, Color(0, 0, 0, 160))
+    DrawTracked(text, "ZB_CoopCine.Label", ScrW() * 0.5, GetBarCentre(false), colorAmber, Scale(5))
 end
 
---- Draws what a dead player is waiting for: the exit, or their return to the squad.
+--- Draws what a dead player is waiting for, as a subtitle in the top bar: the exit, or their return to the squad.
 function MODE:DrawDeadStatus()
-    if ( lply:Alive() or zb.coop.result ) then return end
+    if ( !IsValid(lply) or lply:Alive() or zb.coop.result ) then return end
 
     local text
 
@@ -259,73 +580,81 @@ function MODE:DrawDeadStatus()
 
         local remaining = math.ceil(respawnAt - CurTime())
 
-        text = remaining > 0 and ("Rejoining the squad in " .. remaining) or "Waiting for a squad member to rejoin"
+        text = remaining > 0 and ("Rejoining the squad in " .. string.FormattedTime(remaining, "%i:%02i")) or "Waiting for a squad member to rejoin."
     end
 
-    draw.SimpleTextOutlined(text, "ZB_HomicideMedium", ScrW() * 0.5, ScrH() * 0.12, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, 1, Color(0, 0, 0, 180))
+    DrawShadowed(text, "ZB_CoopCine.Subtitle", ScrW() * 0.5, GetBarCentre(false), WithAlpha(colorInk, 230 * GetCinematic().bars), TEXT_ALIGN_CENTER)
 end
 
---- Draws the results of the map that just ended: whether the squad got through, the time, and each player's kills and deaths.
+--- Draws the results of the map that just ended like closing credits: the outcome set wide, then each player's kills and deaths, with the time and what comes next in the bottom bar.
 function MODE:DrawResult()
     local result = zb.coop.result
 
     if ( !result ) then return end
 
-    local alpha = math.Clamp((RealTime() - result.receivedAt) * 3, 0, 1)
+    local elapsed = RealTime() - result.receivedAt
     local w, h = ScrW(), ScrH()
-    local panelW = math.min(w * 0.42, 720)
-    local rowH = math.Round(h * 0.034)
-    local headerH = math.Round(h * 0.17)
-    local panelH = headerH + rowH * (#result.players + 2)
-    local x = math.Round((w - panelW) * 0.5)
-    local y = math.Round((h - panelH) * 0.45)
-    local pad = math.Round(panelW * 0.04)
+    local centreX = w * 0.5
+
+    surface.SetDrawColor(0, 0, 0, 175 * Ramp(elapsed, 0, 1.6))
+    surface.DrawRect(-1, -1, w + 2, h + 2)
+
     local heading, title = GetChapterTitle(result.map)
-
-    surface.SetDrawColor(colorPanel.r, colorPanel.g, colorPanel.b, colorPanel.a * alpha)
-    surface.DrawRect(x, y, panelW, panelH)
-    surface.SetDrawColor(colorAccent.r, colorAccent.g, colorAccent.b, 255 * alpha)
-    surface.DrawRect(x, y, panelW, 3)
-
     local status = result.bCompleted and "MAP COMPLETE" or "SQUAD LOST"
-    local statusColor = result.bCompleted and colorAccent or Color(224, 100, 100)
+    local statusColor = result.bCompleted and colorInk or colorLost
+    local topY = h * 0.24
 
-    draw.SimpleText(status, "ZB_HomicideMediumLarge", x + pad, y + headerH * 0.28, WithAlpha(statusColor, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-    draw.SimpleText(heading .. "  |  " .. title, "ZB_InterfaceMedium", x + pad, y + headerH * 0.55, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    DrawTracked(heading .. "    " .. title, "ZB_CoopCine.Label", centreX, topY, WithAlpha(colorAmber, 255 * Ramp(elapsed, 0.3, 1.3)), Scale(7))
 
-    local detail = "Time " .. string.FormattedTime(result.duration, "%02i:%02i")
+    local spacing = Scale(14)
 
-    if ( result.bCompleted and result.nextMap != "" ) then
-        detail = detail .. "   |   Next: " .. result.nextMap
-    elseif ( !result.bCompleted ) then
-        detail = detail .. "   |   Restarting " .. result.map
+    DrawTracked(status, "ZB_CoopCine.Title", centreX, topY + Scale(62), WithAlpha(statusColor, 255 * Ramp(elapsed, 0.6, 2)), spacing)
+
+    local ruleWidth = math.Round(w * 0.16 * Ramp(elapsed, 1, 2.4))
+
+    if ( ruleWidth > 0 ) then
+        surface.SetDrawColor(colorInk.r, colorInk.g, colorInk.b, 90)
+        surface.DrawRect(math.Round(centreX - ruleWidth * 0.5), math.Round(topY + Scale(112)), ruleWidth, 1)
     end
 
-    draw.SimpleText(detail, "ZB_InterfaceSmall", x + pad, y + headerH * 0.8, WithAlpha(colorDim, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    local gap = Scale(22)
+    local rowH = Scale(40)
+    local rowY = topY + Scale(160)
+    local bottom = h - GetBarHeight() - Scale(30)
+    local maxRows = math.max(1, math.floor((bottom - rowY) / rowH))
+    local players = result.players
+    local shown = #players > maxRows and maxRows - 1 or #players
 
-    local columnKills = x + panelW - pad - panelW * 0.22
-    local columnDeaths = x + panelW - pad
-    local rowY = y + headerH
+    for i = 1, shown do
+        local entry = players[i]
+        local alpha = 255 * Ramp(elapsed, 1.6 + i * 0.12, 2.4 + i * 0.12)
+        local bLeftBehind = result.bCompleted and !entry.bReached
+        local y = rowY + rowH * (i - 1)
+        local stats = entry.kills .. (entry.kills == 1 and " KILL" or " KILLS") .. "    " .. entry.deaths .. (entry.deaths == 1 and " DEATH" or " DEATHS")
 
-    draw.SimpleText("PLAYER", "ZB_InterfaceSmall", x + pad, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-    draw.SimpleText("KILLS", "ZB_InterfaceSmall", columnKills, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-    draw.SimpleText("DEATHS", "ZB_InterfaceSmall", columnDeaths, rowY + rowH * 0.5, WithAlpha(colorDim, 200 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-
-    for i, entry in ipairs(result.players) do
-        local entryY = rowY + rowH * i
-
-        if ( i % 2 == 0 ) then
-            surface.SetDrawColor(255, 255, 255, 8 * alpha)
-            surface.DrawRect(x, entryY, panelW, rowH)
+        if ( bLeftBehind ) then
+            stats = stats .. "    LEFT BEHIND"
         end
 
-        local suffix = (result.bCompleted and !entry.bReached) and "  (left behind)" or ""
-        local nameColor = suffix == "" and color_white or colorDim
-
-        draw.SimpleText(entry.name .. suffix, "ZB_InterfaceMedium", x + pad, entryY + rowH * 0.5, WithAlpha(nameColor, 255 * alpha), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-        draw.SimpleText(tostring(entry.kills), "ZB_InterfaceMedium", columnKills, entryY + rowH * 0.5, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-        draw.SimpleText(tostring(entry.deaths), "ZB_InterfaceMedium", columnDeaths, entryY + rowH * 0.5, WithAlpha(color_white, 255 * alpha), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+        DrawShadowed(entry.name, "ZB_CoopCine.Credit", centreX - gap, y, WithAlpha(bLeftBehind and colorAsh or colorInk, alpha), TEXT_ALIGN_RIGHT)
+        DrawTracked(stats, "ZB_CoopCine.Small", centreX + gap, y, WithAlpha(colorAsh, alpha), Scale(4), TEXT_ALIGN_LEFT)
     end
+
+    if ( shown < #players ) then
+        local alpha = 255 * Ramp(elapsed, 1.6 + (shown + 1) * 0.12, 2.4 + (shown + 1) * 0.12)
+
+        DrawTracked("AND " .. (#players - shown) .. " MORE", "ZB_CoopCine.Small", centreX, rowY + rowH * shown, WithAlpha(colorAsh, alpha), Scale(4))
+    end
+
+    local detail = "TIME " .. string.FormattedTime(result.duration, "%02i:%02i")
+
+    if ( result.bCompleted and result.nextMap != "" ) then
+        detail = detail .. "      NEXT  " .. string.upper(result.nextMap)
+    elseif ( !result.bCompleted ) then
+        detail = detail .. "      RESTARTING  " .. string.upper(result.map)
+    end
+
+    DrawTracked(detail, "ZB_CoopCine.Small", centreX, GetBarCentre(true), WithAlpha(colorAsh, 230 * Ramp(elapsed, 2, 3)), Scale(5))
 end
 
 function MODE:HUDPaint()
