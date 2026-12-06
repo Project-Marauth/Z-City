@@ -148,15 +148,16 @@ function MODE:EndRound()
 		winnerteam = 0 -- rebel wins
 	elseif team1 > team0 then
 		winnerteam = 1 -- combine winds
-	elseif team0 == team1 then
-		winnerteam = 2 -- draw
 	elseif team0 == 0 and team1 == 0 then
 		winnerteam = 3 -- everybody died
+	else
+		winnerteam = 2 -- draw
 	end
 	--print("Endround winnerteam ", winnerteam)
 	self:ClearPlayerRoles()
 	timer.Simple(2,function()
 		net.Start("hl2dm_roundend")
+			net.WriteInt(winnerteam, 3)
 		net.Broadcast()
 	end)
 end
