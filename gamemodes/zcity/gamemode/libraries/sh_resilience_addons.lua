@@ -1,4 +1,4 @@
---- Project: Resilience live addon mounting, ported from the Marauth framework's devload service: mounts a Workshop addon while the server runs, runs its autorun Lua, and has every player do the same from their own download, so new content needs no restart until the next map change.
+--- Project: Resilience live addon mounting, ported from the Marauth framework's devload service: mounts a Workshop addon while the server runs, registers its single-file entities, runs its autorun Lua, and has every player do the same from their own download, so new content needs no restart.
 ---@class zb.addons
 ---@field mounted table<string, string> Lua files of addons mounted this session, LUA-relative path mapped to the path under GAME.
 ---@field ids string[] Workshop ids mounted this session, in order, so players who join later mount them too.
@@ -91,7 +91,33 @@ function zb.addons.Include(path)
     return result
 end
 
---- Mounts an addon's .gma and runs its autorun Lua for this realm.
+--- Registers the single-file scripted entities (lua/entities/<class>.lua) of a mounted addon, which the engine only loads at startup.
+---@realm shared
+---@param files string[] Paths inside the mounted addon.
+function zb.addons.RegisterEntities(files)
+    for _, name in ipairs(files) do
+        local class = string.match(name, "^lua/entities/([^/]+)%.lua$")
+
+        if ( !class ) then continue end
+
+        ENT = {
+            Folder = "entities/" .. class,
+        }
+
+        local bOk, err = pcall(zb.addons.Include, "entities/" .. class .. ".lua")
+
+        if ( bOk ) then
+            scripted_ents.Register(ENT, class)
+        else
+            ErrorNoHalt("[Resilience] Mounted entity failed: " .. class .. " - " .. tostring(err) .. "
+")
+        end
+
+        ENT = nil
+    end
+end
+
+--- Mounts an addon's .gma, registers its single-file entities and runs its autorun Lua for this realm.
 ---@realm shared
 ---@param path string The .gma, relative to the game folder.
 ---@return boolean bMounted
@@ -110,6 +136,8 @@ function zb.addons.Mount(path)
             zb.addons.mounted[string.sub(name, 5)] = name
         end
     end
+
+    zb.addons.RegisterEntities(files)
 
     for _, folder in ipairs(zb.addons.AUTORUN_FOLDERS) do
         for _, name in ipairs(files) do
