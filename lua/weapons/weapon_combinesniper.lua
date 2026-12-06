@@ -212,6 +212,18 @@ SWEP.InspectAnimWepAng = {
 	Angle(0,0,0)
 }
 
+---Mirrors the owner's scoped-in state to every client, since other players' key presses only reach clients that had them in view at the moment of the press.
+---@realm server
+function SWEP:ThinkAdd()
+	if ( CLIENT ) then return end
+
+	local scoped = self:IsZoom() == true
+
+	if ( self:GetNW2Bool("CombineSniperScoped", false) != scoped ) then
+		self:SetNW2Bool("CombineSniperScoped", scoped)
+	end
+end
+
 if CLIENT then
 	local LASER_MATERIAL = Material("effects/bluelaser1")
 	local LASER_HALO_MATERIAL = Material("sprites/light_glow03")
@@ -247,8 +259,9 @@ if CLIENT then
 		if ( !IsValid(owner) or !owner:IsPlayer() or !owner:Alive() ) then return false end
 		if ( owner:GetActiveWeapon() != self ) then return false end
 		if ( self.shouldTransmit == false or self.reload ) then return false end
+		if ( owner == LocalPlayer() ) then return self:IsZoom() == true end
 
-		return self:IsZoom() == true
+		return self:GetNW2Bool("CombineSniperScoped", false)
 	end
 
 	---Returns the pixel visibility handle for one sprite of this weapon, kept apart per render pass so the scope render target does not disturb the main view.
