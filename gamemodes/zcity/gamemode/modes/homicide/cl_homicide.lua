@@ -451,24 +451,9 @@ net.Receive("hmcd_announce_traitor_lose", function()
 	end
 end)
 
-local colGray = Color(85,85,85)
-local colRed = Color(130,10,10)
-local colRedUp = Color(160,30,30)
-
-local colBlue = Color(10,10,160)
-local colBlueUp = Color(40,40,160)
-local col = Color(255,255,255,255)
-
-local colSpect1 = Color(75,75,75,255)
-local colSpect2 = Color(255,255,255)
-
-local colorBG = Color(55,55,55,255)
-local colorBGBlacky = Color(40,40,40,255)
-
-local blurMat = Material("pp/blurscreen")
-local Dynamic = 0
-
-BlurBackground = BlurBackground or hg.DrawBlur
+local colTraitor = Color(200, 30, 30)
+local colGunner = Color(80, 120, 230)
+local colIncapacitated = Color(240, 200, 80)
 
 if IsValid(hmcdEndMenu) then
 	hmcdEndMenu:Remove()
@@ -476,135 +461,50 @@ if IsValid(hmcdEndMenu) then
 end
 
 CreateEndMenu = function(traitor)
-	if IsValid(hmcdEndMenu) then
-		hmcdEndMenu:Remove()
-		hmcdEndMenu = nil
-	end
-
-	Dynamic = 0
-	hmcdEndMenu = vgui.Create("ZFrame")
-
-	if !IsValid(hmcdEndMenu) then return end
-
-	local players = {}
-
-	local traitorName = IsValid(traitor) and traitor:GetPlayerName() or "unknown"
-	local traitorNick = IsValid(traitor) and traitor:Nick() or "unknown"
-
-	for i, ply in player.Iterator() do
-		if ply:Team() == TEAM_SPECTATOR then continue end
-		if !IsValid(ply) then return end
-		
-		players[#players + 1] = {
-			nick = ply:Nick(),
-			name = ply:GetPlayerName(),
-			isTraitor = ply.isTraitor,
-			isGunner = ply.isGunner,
-			incapacitated = ply.organism and ply.organism.otrub,
-			alive = ply:Alive(),
-			col = ply:GetPlayerColor():ToColor(),
-			frags = ply:Frags(),
-			steamid = ply:IsBot() and "BOT" or ply:SteamID64(),
-		}
-	end
-
 	surface.PlaySound("ambient/alarms/warningbell1.wav")
 
-	local sizeX,sizeY = ScrW() / 2.5, ScrH() / 1.2
-	local posX,posY = ScrW() / 1.3 - sizeX / 2, ScrH() / 2 - sizeY / 2
+	local rows = hg.RoundResults.CollectPlayers(function(ply, row)
+		local incapacitated = ply:Alive() and ply.organism and ply.organism.otrub
 
-	hmcdEndMenu:SetPos(posX, posY)
-	hmcdEndMenu:SetSize(sizeX, sizeY)
-	hmcdEndMenu:MakePopup()
-	hmcdEndMenu:SetKeyboardInputEnabled(false)
-	hmcdEndMenu:ShowCloseButton(false)
+		row.characterName = ply:GetPlayerName()
 
-	local closebutton = vgui.Create("DButton", hmcdEndMenu)
-	closebutton:SetPos(5, 5)
-	closebutton:SetSize(ScrW() / 20, ScrH() / 30)
-	closebutton:SetText("")
-
-	closebutton.DoClick = function()
-		if IsValid(hmcdEndMenu) then
-			hmcdEndMenu:Close()
-			hmcdEndMenu = nil
-		end
-	end
-
-	closebutton.Paint = function(self,w,h)
-		surface.SetDrawColor(122, 122, 122, 255)
-		surface.DrawOutlinedRect(0, 0, w, h, 2.5)
-		surface.SetFont("ZB_InterfaceMedium")
-		surface.SetTextColor(col.r, col.g, col.b, col.a)
-		local lengthX, lengthY = surface.GetTextSize("Close")
-		surface.SetTextPos(lengthX - lengthX / 1.1, 4)
-		surface.DrawText("Close")
-	end
-
-	hmcdEndMenu.PaintOver = function(self,w,h)
-		surface.SetFont( "ZB_InterfaceMediumLarge" )
-		surface.SetTextColor(col.r,col.g,col.b,col.a)
-		local lengthX, lengthY = surface.GetTextSize(traitorName .. " was a traitor ("..traitorNick..")")
-		surface.SetTextPos(w / 2 - lengthX / 2, 20)
-		surface.DrawText(traitorName .. " was a traitor ("..traitorNick..")")
-	end
-
-	-- PLAYERS
-	local DScrollPanel = vgui.Create("DScrollPanel", hmcdEndMenu)
-	DScrollPanel:SetPos(10, 80)
-	DScrollPanel:SetSize(sizeX - 20, sizeY - 90)
-
-	for i, info in ipairs(players) do
-		local but = vgui.Create("DButton",DScrollPanel)
-
-		but:SetSize(100,50)
-		but:Dock(TOP)
-		but:DockMargin( 8, 6, 8, -1 )
-		but:SetText("")
-
-		but.Paint = function(self,w,h)
-			local col1 = (info.isTraitor and colRed) or (info.alive and colBlue) or colGray
-			local col2 = info.isTraitor and (info.alive and colRedUp or colSpect1) or ((info.alive and !info.incapacitated) and colBlueUp) or colSpect1
-			local name = info.nick
-			surface.SetDrawColor(col1.r, col1.g, col1.b, col1.a)
-			surface.DrawRect(0, 0, w, h)
-			surface.SetDrawColor(col2.r, col2.g, col2.b, col2.a)
-			surface.DrawRect(0, h / 2, w, h / 2)
-
-			local col = info.col
-			surface.SetFont("ZB_InterfaceMediumLarge")
-			local lengthX, lengthY = surface.GetTextSize(name)
-
-			surface.SetTextColor(0, 0, 0, 255)
-			surface.SetTextPos(w / 2 + 1, h / 2 - lengthY / 2 + 1)
-			surface.DrawText(name)
-
-			surface.SetTextColor(col.r, col.g, col.b, col.a)
-			surface.SetTextPos(w / 2, h / 2 - lengthY / 2)
-			surface.DrawText(name)
-
-
-			local col = colSpect2
-			surface.SetFont("ZB_InterfaceMediumLarge")
-			surface.SetTextColor(col.r,col.g,col.b,col.a)
-			local lengthX, lengthY = surface.GetTextSize(info.name)
-			surface.SetTextPos(15, h / 2 - lengthY / 2)
-			surface.DrawText(info.name .. ((!info.alive and " - died") or (info.incapacitated and " - incapacitated") or ""))
-
-			surface.SetFont("ZB_InterfaceMediumLarge")
-			surface.SetTextColor(col.r, col.g, col.b, col.a)
-			local lengthX, lengthY = surface.GetTextSize(info.frags)
-			surface.SetTextPos(w - lengthX -15,h/2 - lengthY/2)
-			surface.DrawText(info.frags)
+		if incapacitated then
+			row.status = "Incapacitated"
+			row.statusColor = colIncapacitated
+			row.tone = "dead"
 		end
 
-		function but:DoClick()
-			if info.steamid == "BOT" then chat.AddText(Color(255, 0, 0), "That's a bot.") return end
-			gui.OpenURL("https://steamcommunity.com/profiles/"..info.steamid)
+		if ply.isTraitor then
+			row.roleName = "Traitor"
+			row.roleColor = colTraitor
+			row.accent = colTraitor
+			row.tone = ply:Alive() and {Color(170, 25, 25), Color(120, 5, 5)} or "dead"
+			row.badges[#row.badges + 1] = {"TRAITOR", colTraitor}
+			row.pinned = true
+		elseif ply.isGunner then
+			row.roleName = "Gunner"
+			row.roleColor = colGunner
+			row.badges[#row.badges + 1] = {"GUNNER", colGunner}
 		end
 
-		DScrollPanel:AddItem(but)
+		if !ply.isTraitor and ply:Alive() and !incapacitated then
+			row.tone = "blue"
+		end
+	end)
+
+	local subtitle = "The traitor is unknown"
+
+	if IsValid(traitor) and traitor:IsPlayer() then
+		subtitle = traitor:GetPlayerName() .. " (" .. traitor:Nick() .. ") was the traitor"
 	end
+
+	hg.RoundResults.Open({
+		title = "Round over",
+		subtitle = subtitle,
+		subtitleColor = colTraitor,
+		scoreLabel = "Kills",
+		rows = rows,
+	})
 
 	return true
 end
