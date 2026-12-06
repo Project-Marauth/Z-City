@@ -232,6 +232,9 @@ if CLIENT then
 	local LASER_HALO_SCALE = 4
 	local LASER_HALO_PROXY_SIZE = 8
 	local LASER_RANGE = 8192
+	local LASER_MIN_PIXELS = 2
+	local LASER_HALO_MIN_PIXELS = 6
+	local LASER_SEGMENTS = 24
 
 	local laserTrace = {}
 	local laserTraceResult = {}
@@ -281,6 +284,36 @@ if CLIENT then
 		return handles[pass]
 	end
 
+	---Returns how many world units one screen pixel covers at the given distance from the current view.
+	---@realm client
+	---@param distance number
+	---@return number
+	local function UnitsPerPixel(distance)
+		local view = render.GetViewSetup()
+
+		return 2 * distance * math.tan(math.rad(view.fov * 0.5)) / math.max(view.width, 1)
+	end
+
+	---Draws the laser as a strip whose width never drops below a few pixels, so it stays visible from far away and from the side.
+	---@realm client
+	---@param from Vector
+	---@param to Vector
+	---@param viewOrigin Vector
+	---@param color Color
+	local function DrawLaserStrip(from, to, viewOrigin, color)
+		render.StartBeam(LASER_SEGMENTS + 1)
+
+		for i = 0, LASER_SEGMENTS do
+			local fraction = i / LASER_SEGMENTS
+			local point = LerpVector(fraction, from, to)
+			local width = math.max(LASER_WIDTH, UnitsPerPixel(point:Distance(viewOrigin)) * LASER_MIN_PIXELS)
+
+			render.AddBeam(point, width, fraction, color)
+		end
+
+		render.EndBeam()
+	end
+
 	---Draws the blue painting laser of the Half-Life 2 Combine sniper, ported from CProtoSniper::LaserOn and CViewRenderBeams::DrawBeamWithHalo: a 1-unit beam from the target back to the muzzle that fades when viewed down its length, with a light_glow03 halo on the painted point that faces back along the beam.
 	---@realm client
 	---@param muzzlePos Vector
@@ -319,7 +352,7 @@ if CLIENT then
 		laserColor.b = LASER_BLUE * dotScale
 
 		render.SetMaterial(LASER_MATERIAL)
-		render.DrawBeam(target, muzzlePos, LASER_WIDTH, 0, 1, laserColor)
+		DrawLaserStrip(target, muzzlePos, viewOrigin, laserColor)
 
 		if ( !laserTraceResult.Hit or fade <= 0 ) then return end
 
@@ -328,6 +361,8 @@ if CLIENT then
 		if ( visible <= 0 ) then return end
 
 		local haloScale = math.Clamp(math.Remap(distToLine, distThreshold, LASER_WIDTH * 0.5, 1, 2), 1, 2) * LASER_HALO_SCALE
+
+		haloScale = math.max(haloScale, UnitsPerPixel(target:Distance(viewOrigin)) * LASER_HALO_MIN_PIXELS * 0.5)
 		local colorFade = math.Clamp(fade * fade, 0, 1) * visible
 
 		haloColor.r = LASER_RED * colorFade
