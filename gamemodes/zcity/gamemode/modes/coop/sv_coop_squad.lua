@@ -4,7 +4,7 @@ zb.coop = zb.coop or {}
 
 util.AddNetworkString("zb.coop.result")
 
-local respawnTime = CreateConVar("zb_coop_respawn_time", "20", FCVAR_PROTECTED, "Seconds a dead player waits before rejoining the squad in Half-Life 2 CO-OP; 0 turns respawning off", 0, 600)
+local respawnTime = CreateConVar("zb_coop_respawn_time", "120", FCVAR_PROTECTED, "Seconds a dead player waits before rejoining the squad in Half-Life 2 CO-OP; 0 turns respawning off", 0, 600)
 local exitTime = CreateConVar("zb_coop_exit_time", "90", FCVAR_PROTECTED, "Seconds the rest of the squad has to reach the exit once the first player gets there in Half-Life 2 CO-OP", 10, 900)
 
 --- Hull of a standing player, used to check that a respawn spot is free.
