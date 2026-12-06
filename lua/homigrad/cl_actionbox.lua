@@ -1,4 +1,4 @@
---- Project: Resilience action box: the Q menu drawn as a numbered command list on the left of the screen, picked with the number keys or the mouse, in place of Z-City's radial wheel.
+--- Project: Resilience action box: the Q menu drawn as a numbered command list on the left of the screen in Z-City's own interface style, picked with the number keys or the mouse, in place of the radial wheel.
 ---@class hg.ActionBox
 hg = hg or {}
 hg.ActionBox = hg.ActionBox or {}
@@ -17,45 +17,20 @@ ActionBox.FADE_TIME = 0.12
 --- Releasing the menu key sooner than this after opening leaves the box open, so a quick tap works like TF2's voice menu.
 ActionBox.TAP_TIME = 0.3
 
-local colBox = Color(32, 29, 27, 225)
-local colBoxEdge = Color(92, 82, 72, 255)
-local colTitle = Color(236, 227, 203)
-local colItem = Color(222, 212, 190)
-local colNumber = Color(232, 160, 72)
-local colHover = Color(120, 72, 40, 200)
-local colDim = Color(150, 140, 125)
+local colBox = Color(0, 0, 0, 175)
+local colOutline = Color(255, 0, 0, 128)
+local colTitle = Color(255, 255, 255)
+local colItem = Color(235, 235, 235)
+local colNumber = Color(150, 150, 150)
+local colHover = Color(176, 40, 40, 100)
+local colDim = Color(130, 130, 130)
 local colRoleDefault = Color(128, 0, 0)
 
---- Creates the box fonts at a size that follows the screen height.
----@realm client
-function ActionBox.CreateFonts()
-    local scale = ScrH() / 1080
+--- Font for the box title.
+ActionBox.FONT_TITLE = "ZB_InterfaceMediumLarge"
 
-    surface.CreateFont("hg.ActionBox.Title", {
-        font = "Roboto",
-        size = math.max(18, math.Round(30 * scale)),
-        weight = 800,
-        extended = true,
-    })
-
-    surface.CreateFont("hg.ActionBox.Subtitle", {
-        font = "Roboto",
-        size = math.max(14, math.Round(20 * scale)),
-        weight = 600,
-        extended = true,
-    })
-
-    surface.CreateFont("hg.ActionBox.Item", {
-        font = "Roboto",
-        size = math.max(15, math.Round(23 * scale)),
-        weight = 600,
-        extended = true,
-    })
-end
-
-ActionBox.CreateFonts()
-
-hook.Add("OnScreenSizeChanged", "hg.ActionBox.Fonts", ActionBox.CreateFonts)
+--- Font for the role line and the entries.
+ActionBox.FONT_ITEM = "ZB_InterfaceMedium"
 
 --- Returns whether the local player is in too much pain or too dazed to think straight, which garbles the menu like the old wheel did.
 ---@realm client
@@ -220,7 +195,7 @@ end
 ---@param count number
 ---@return number x, number y, number w, number h, number rowH, number headerH
 function ActionBox.GetLayout(count)
-    surface.SetFont("hg.ActionBox.Item")
+    surface.SetFont(ActionBox.FONT_ITEM)
 
     local _, itemH = surface.GetTextSize("Ag")
     local rowH = math.Round(itemH * 1.35)
@@ -249,16 +224,18 @@ function ActionBox.Paint(panel, w, h)
 
     x = x - math.Round((1 - slide) * 16)
 
-    draw.RoundedBox(8, x - 2, y - 2, boxW + 4, boxH + 4, colBoxEdge)
-    draw.RoundedBox(8, x, y, boxW, boxH, colBox)
+    surface.SetDrawColor(colBox)
+    surface.DrawRect(x, y, boxW, boxH)
+    surface.SetDrawColor(colOutline)
+    surface.DrawOutlinedRect(x, y, boxW, boxH, 2)
 
     local pad = math.Round(rowH * 0.55)
     local title = state.group and (state.group[2] or "") or (IsValid(lply) and lply:GetPlayerName() or "")
     local subtitle = state.group and "Choose one" or (lply.role and lply.role.name or "")
     local subtitleColor = state.group and colDim or (lply.role and lply.role.color or colRoleDefault)
 
-    draw.SimpleText(title, "hg.ActionBox.Title", x + pad, y + pad, colTitle, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
-    draw.SimpleText(subtitle, "hg.ActionBox.Subtitle", x + pad, y + pad + rowH, subtitleColor, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    draw.SimpleText(title, ActionBox.FONT_TITLE, x + pad, y + pad, colTitle, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+    draw.SimpleText(subtitle, ActionBox.FONT_ITEM, x + pad, y + pad + rowH, subtitleColor, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
 
     local mouseX, mouseY = input.GetCursorPos()
     local hovered
@@ -269,7 +246,8 @@ function ActionBox.Paint(panel, w, h)
 
         if ( bHover ) then
             hovered = i
-            draw.RoundedBox(4, x + 4, rowY, boxW - 8, rowH, colHover)
+            surface.SetDrawColor(colHover)
+            surface.DrawRect(x + 4, rowY, boxW - 8, rowH)
         end
 
         if ( entry.color and IsColor(entry.color) ) then
@@ -279,7 +257,7 @@ function ActionBox.Paint(panel, w, h)
 
         local textX = x + pad
 
-        draw.SimpleText(i .. ".", "hg.ActionBox.Item", textX, rowY + rowH * 0.5, colNumber, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        draw.SimpleText(i .. ".", ActionBox.FONT_ITEM, textX, rowY + rowH * 0.5, colNumber, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
         textX = textX + math.Round(rowH * 1.1)
 
         if ( entry.icon ) then
@@ -297,14 +275,14 @@ function ActionBox.Paint(panel, w, h)
             label = label .. "  >"
         end
 
-        draw.SimpleText(label, "hg.ActionBox.Item", textX, rowY + rowH * 0.5, colItem, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        draw.SimpleText(label, ActionBox.FONT_ITEM, textX, rowY + rowH * 0.5, colItem, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     end
 
     state.hovered = hovered
 
     local hint = state.group and "0. Back" or "0. Cancel"
 
-    draw.SimpleText(hint, "hg.ActionBox.Item", x + pad, y + boxH - math.Round(rowH * 0.9), colDim, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    draw.SimpleText(hint, ActionBox.FONT_ITEM, x + pad, y + boxH - math.Round(rowH * 0.9), colDim, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 end
 
 --- Runs one entry, opening its sub-list when it is a group, and closes the box the same way the wheel did afterwards.
