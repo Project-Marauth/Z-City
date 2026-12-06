@@ -212,16 +212,39 @@ SWEP.InspectAnimWepAng = {
 	Angle(0,0,0)
 }
 
----Mirrors the owner's scoped-in state to every client, since other players' key presses only reach clients that had them in view at the moment of the press.
+local NET_SCOPE_STATE = "ZCity.CombineSniper.ScopeState"
+local SCOPE_SYNC_INTERVAL = 0.05
+local SCOPE_STATE_LIFETIME = 0.3
+local LOCAL_SCOPE_OFFSET = SWEP.localScopePos
+
+if SERVER then
+	util.AddNetworkString(NET_SCOPE_STATE)
+end
+
+---Broadcasts the owner's scoped-in state and aim to every player regardless of PVS, so the laser can be drawn into rooms that cannot see the sniper.
 ---@realm server
 function SWEP:ThinkAdd()
 	if ( CLIENT ) then return end
 
-	local scoped = self:IsZoom() == true
+	local owner = self:GetOwner()
+	local scoped = IsValid(owner) and owner:IsPlayer() and self:IsZoom() == true
 
-	if ( self:GetNW2Bool("CombineSniperScoped", false) != scoped ) then
-		self:SetNW2Bool("CombineSniperScoped", scoped)
-	end
+	if ( !scoped and !self.combineSniperBroadcasting ) then return end
+	if ( scoped and (self.combineSniperNextSync or 0) > CurTime() ) then return end
+
+	self.combineSniperNextSync = CurTime() + SCOPE_SYNC_INTERVAL
+	self.combineSniperBroadcasting = scoped
+
+	net.Start(NET_SCOPE_STATE, scoped)
+		net.WriteUInt(self:EntIndex(), 13)
+		net.WriteBool(scoped)
+
+		if ( scoped ) then
+			net.WriteUInt(owner:EntIndex(), 13)
+			net.WriteVector(owner:GetShootPos())
+			net.WriteAngle(owner:GetAimVector():Angle())
+		end
+	net.Broadcast()
 end
 
 if CLIENT then
@@ -242,6 +265,7 @@ if CLIENT then
 	local LASER_MIN_PIXELS = 2
 	local LASER_HALO_MIN_PIXELS = 6
 	local LASER_SEGMENTS = 24
+	local RENDERED_MUZZLE_MAX_DRIFT_SQR = 64 * 64
 
 	local laserTrace = {}
 	local laserTraceResult = {}
@@ -260,31 +284,49 @@ if CLIENT then
 
 	local glintColor = Color(255, 255, 255, 255)
 
-	---Returns whether the sniper's owner is currently scoped in and the weapon is in their hands.
+	---@class combineSniperScopeState
+	---@field ownerIndex number Entity index of the player holding the rifle.
+	---@field shootPos Vector Owner's eye position as last sent by the server.
+	---@field aimAng Angle Owner's aim as last sent by the server.
+	---@field expires number Time after which the state is dropped if no update arrived.
+	---@field pixelVis table Pixel visibility handles keyed by sprite name and render pass.
+
+	---@type table<number, combineSniperScopeState>
+	local scopeStates = {}
+
+	---@type combineSniperScopeState
+	local localScopeState = {pixelVis = {}}
+
+	net.Receive(NET_SCOPE_STATE, function()
+		local weaponIndex = net.ReadUInt(13)
+
+		if ( !net.ReadBool() ) then
+			scopeStates[weaponIndex] = nil
+
+			return
+		end
+
+		local state = scopeStates[weaponIndex] or {pixelVis = {}}
+
+		state.ownerIndex = net.ReadUInt(13)
+		state.shootPos = net.ReadVector()
+		state.aimAng = net.ReadAngle()
+		state.expires = CurTime() + SCOPE_STATE_LIFETIME
+
+		scopeStates[weaponIndex] = state
+	end)
+
+	---Returns the pixel visibility handle for one sprite of a scope state, kept apart per render pass so the scope render target does not disturb the main view.
 	---@realm client
-	---@return boolean
-	function SWEP:IsCombineSniperScoped()
-		local owner = self:GetOwner()
-
-		if ( !IsValid(owner) or !owner:IsPlayer() or !owner:Alive() ) then return false end
-		if ( owner:GetActiveWeapon() != self ) then return false end
-		if ( self.shouldTransmit == false or self.reload ) then return false end
-		if ( owner == LocalPlayer() ) then return self:IsZoom() == true end
-
-		return self:GetNW2Bool("CombineSniperScoped", false)
-	end
-
-	---Returns the pixel visibility handle for one sprite of this weapon, kept apart per render pass so the scope render target does not disturb the main view.
-	---@realm client
+	---@param state combineSniperScopeState
 	---@param key string Name of the sprite the handle belongs to.
 	---@return pixelvis_handle_t
-	function SWEP:GetCombineSniperPixelVis(key)
+	local function GetPixelVis(state, key)
 		local pass = render.GetRenderTarget() and 2 or 1
 
-		self.combineSniperPixelVis = self.combineSniperPixelVis or {}
-		self.combineSniperPixelVis[key] = self.combineSniperPixelVis[key] or {}
+		state.pixelVis[key] = state.pixelVis[key] or {}
 
-		local handles = self.combineSniperPixelVis[key]
+		local handles = state.pixelVis[key]
 
 		handles[pass] = handles[pass] or util.GetPixelVisibleHandle()
 
@@ -321,17 +363,31 @@ if CLIENT then
 		render.EndBeam()
 	end
 
-	---Draws the blue painting laser of the Half-Life 2 Combine sniper, ported from CProtoSniper::LaserOn and CViewRenderBeams::DrawBeamWithHalo: a 1-unit beam from the target back to the muzzle that fades when viewed down its length, with a light_glow03 halo on the painted point that faces back along the beam.
+	---Returns the muzzle position and angle of a rifle as it is rendered, or nothing when the rifle is not being drawn for this client.
 	---@realm client
+	---@param weapon Entity
+	---@return Vector|nil
+	---@return Angle|nil
+	local function GetRenderedMuzzle(weapon)
+		if ( !IsValid(weapon) or weapon:IsDormant() or !weapon.GetTrace ) then return end
+		if ( !weapon.desiredPos or weapon.desiredPos:IsZero() ) then return end
+
+		local _, muzzlePos, muzzleAng = weapon:GetTrace(false, nil, nil, true)
+
+		return muzzlePos, muzzleAng
+	end
+
+	---Draws the blue painting laser of the Half-Life 2 Combine sniper, ported from CProtoSniper::LaserOn and CViewRenderBeams::DrawBeamWithHalo: a beam from the target back to the muzzle that fades when viewed down its length, with a light_glow03 halo on the painted point that faces back along the beam.
+	---@realm client
+	---@param state combineSniperScopeState
 	---@param muzzlePos Vector
 	---@param muzzleAng Angle
 	---@param viewOrigin Vector
-	function SWEP:DrawCombineSniperLaser(muzzlePos, muzzleAng, viewOrigin)
-		local owner = self:GetOwner()
-
+	---@param filter table Entities the laser passes through.
+	local function DrawLaser(state, muzzlePos, muzzleAng, viewOrigin, filter)
 		laserTrace.start = muzzlePos
 		laserTrace.endpos = muzzlePos + muzzleAng:Forward() * LASER_RANGE
-		laserTrace.filter = {self, self:GetWeaponEntity(), owner, owner.FakeRagdoll}
+		laserTrace.filter = filter
 
 		util.TraceLine(laserTrace)
 
@@ -363,14 +419,15 @@ if CLIENT then
 
 		if ( !laserTraceResult.Hit or fade <= 0 ) then return end
 
-		local visible = util.PixelVisible(target, LASER_HALO_PROXY_SIZE, self:GetCombineSniperPixelVis("laserHalo"))
+		local visible = util.PixelVisible(target, LASER_HALO_PROXY_SIZE, GetPixelVis(state, "laserHalo"))
 
 		if ( visible <= 0 ) then return end
 
 		local haloScale = math.Clamp(math.Remap(distToLine, distThreshold, LASER_WIDTH * 0.5, 1, 2), 1, 2) * LASER_HALO_SCALE
-
-		haloScale = math.max(haloScale, UnitsPerPixel(target:Distance(viewOrigin)) * LASER_HALO_MIN_PIXELS * 0.5)
+		local minHaloScale = UnitsPerPixel(target:Distance(viewOrigin)) * LASER_HALO_MIN_PIXELS * 0.5
 		local colorFade = math.Clamp(fade * fade, 0, 1) * visible
+
+		haloScale = math.max(haloScale, minHaloScale)
 
 		haloColor.r = LASER_RED * colorFade
 		haloColor.g = LASER_GREEN * colorFade
@@ -382,15 +439,13 @@ if CLIENT then
 
 	---Draws a scope glint on the lens, visible only to viewers in front of the scope; it keeps a roughly constant on-screen size so it gives a sniper away at any range.
 	---@realm client
+	---@param state combineSniperScopeState
 	---@param muzzlePos Vector
 	---@param muzzleAng Angle
 	---@param viewOrigin Vector
-	function SWEP:DrawCombineSniperGlint(muzzlePos, muzzleAng, viewOrigin)
-		local owner = self:GetOwner()
-
-		if ( owner == LocalPlayer() and GetViewEntity() == owner ) then return end
-
-		local scopeOffset = Vector(self.localScopePos)
+	---@param seed number Per-rifle offset for the flicker.
+	local function DrawGlint(state, muzzlePos, muzzleAng, viewOrigin, seed)
+		local scopeOffset = Vector(LOCAL_SCOPE_OFFSET)
 
 		scopeOffset:Rotate(muzzleAng)
 
@@ -404,12 +459,12 @@ if CLIENT then
 
 		if ( facing <= GLINT_MIN_FACING ) then return end
 
-		local visible = util.PixelVisible(lensPos, GLINT_PROXY_SIZE, self:GetCombineSniperPixelVis("glint"))
+		local visible = util.PixelVisible(lensPos, GLINT_PROXY_SIZE, GetPixelVis(state, "glint"))
 
 		if ( visible <= 0 ) then return end
 
 		local strength = ((facing - GLINT_MIN_FACING) / (1 - GLINT_MIN_FACING)) ^ 2
-		local flicker = 0.85 + 0.15 * math.sin(CurTime() * 20 + self:EntIndex())
+		local flicker = 0.85 + 0.15 * math.sin(CurTime() * 20 + seed)
 		local brightness = strength * visible * flicker
 		local size = math.Clamp(distance * GLINT_SIZE_PER_UNIT, GLINT_MIN_SIZE, GLINT_MAX_SIZE) * (0.5 + 0.5 * strength)
 
@@ -422,29 +477,92 @@ if CLIENT then
 		render.DrawSprite(lensPos, size * 4, size * 0.25, glintColor)
 	end
 
-	---Draws every scoped-in effect of this sniper for the current view.
+	---Builds the list of entities the laser of one rifle passes through.
 	---@realm client
-	function SWEP:DrawCombineSniperEffects()
-		if ( !self:IsCombineSniperScoped() ) then return end
-		if ( !self.desiredPos or self.desiredPos:IsZero() ) then return end
+	---@param weapon Entity
+	---@param owner Entity
+	---@return table
+	local function BuildLaserFilter(weapon, owner)
+		local filter = {}
 
-		local _, muzzlePos, muzzleAng = self:GetTrace(false, nil, nil, true)
+		if ( IsValid(owner) ) then
+			filter[#filter + 1] = owner
+
+			if ( IsValid(owner.FakeRagdoll) ) then
+				filter[#filter + 1] = owner.FakeRagdoll
+			end
+		end
+
+		if ( IsValid(weapon) ) then
+			filter[#filter + 1] = weapon
+
+			local gun = !weapon:IsDormant() and weapon.GetWeaponEntity and weapon:GetWeaponEntity()
+
+			if ( IsValid(gun) ) then
+				filter[#filter + 1] = gun
+			end
+		end
+
+		return filter
+	end
+
+	---Draws the local player's own laser, and their glint when they are not viewing through their own eyes, straight from their input so there is no network delay.
+	---@realm client
+	---@param viewOrigin Vector
+	local function DrawLocalEffects(viewOrigin)
+		local ply = LocalPlayer()
+		local weapon = ply:GetActiveWeapon()
+
+		if ( !IsValid(weapon) or weapon:GetClass() != "weapon_combinesniper" ) then return end
+		if ( !ply:Alive() or weapon.reload or weapon:IsZoom() != true ) then return end
+
+		local muzzlePos, muzzleAng = GetRenderedMuzzle(weapon)
 
 		if ( !muzzlePos or !muzzleAng ) then return end
 
-		local viewOrigin = EyePos()
+		DrawLaser(localScopeState, muzzlePos, muzzleAng, viewOrigin, BuildLaserFilter(weapon, ply))
 
-		self:DrawCombineSniperLaser(muzzlePos, muzzleAng, viewOrigin)
-		self:DrawCombineSniperGlint(muzzlePos, muzzleAng, viewOrigin)
+		if ( GetViewEntity() != ply ) then
+			DrawGlint(localScopeState, muzzlePos, muzzleAng, viewOrigin, weapon:EntIndex())
+		end
+	end
+
+	---Draws the laser and glint of every other scoped-in rifle, using the rendered muzzle when the rifle is drawn here and the server's aim when it is not.
+	---@realm client
+	---@param viewOrigin Vector
+	local function DrawRemoteEffects(viewOrigin)
+		local now = CurTime()
+		local localPlayer = LocalPlayer()
+
+		for weaponIndex, state in pairs(scopeStates) do
+			if ( state.expires < now ) then
+				scopeStates[weaponIndex] = nil
+
+				continue
+			end
+
+			local owner = Entity(state.ownerIndex)
+
+			if ( owner == localPlayer ) then continue end
+
+			local weapon = Entity(weaponIndex)
+			local muzzlePos, muzzleAng = GetRenderedMuzzle(weapon)
+
+			if ( !muzzlePos or muzzlePos:DistToSqr(state.shootPos) > RENDERED_MUZZLE_MAX_DRIFT_SQR ) then
+				muzzlePos, muzzleAng = state.shootPos, state.aimAng
+			end
+
+			DrawLaser(state, muzzlePos, muzzleAng, viewOrigin, BuildLaserFilter(weapon, owner))
+			DrawGlint(state, muzzlePos, muzzleAng, viewOrigin, weaponIndex)
+		end
 	end
 
 	hook.Add("PostDrawTranslucentRenderables", "ZCity.CombineSniper.DrawEffects", function(bDepth, bSkybox)
-		if ( bDepth or bSkybox or !hg.weapons ) then return end
+		if ( bDepth or bSkybox ) then return end
 
-		for _, weapon in ipairs(hg.weapons) do
-			if ( IsValid(weapon) and weapon.DrawCombineSniperEffects ) then
-				weapon:DrawCombineSniperEffects()
-			end
-		end
+		local viewOrigin = EyePos()
+
+		DrawLocalEffects(viewOrigin)
+		DrawRemoteEffects(viewOrigin)
 	end)
 end
