@@ -28,7 +28,7 @@ hotpatch.WATCH_INTERVAL = 0.5
 --- Seconds between full rescans of the watched folders, which pick up files an update added.
 hotpatch.RESCAN_INTERVAL = 30
 
---- Seconds a burst of changes must stay quiet before it is applied, so one update applies once.
+--- Least number of seconds after the last change before a burst is applied; a full quiet pass over the watched files is also required, so one update applies once.
 hotpatch.SETTLE_DELAY = 1.5
 
 --- Largest piece of a patch sent in one network message, in bytes.
@@ -69,11 +69,92 @@ function hotpatch.IsGamemodeFile(path)
     return string.StartsWith(path, "zcity/gamemode/")
 end
 
---- Runs a file through the normal include, but uses this session's patched source for any file that has one, including files it includes in turn.
+--- Turns a chunk's source name (an engine file such as @addons/z-city/lua/weapons/x/init.lua, or a patched chunk named by its path) into its LUA-relative path.
 ---@realm shared
----@param path string LUA-relative path.
+---@param source string
+---@return string
+function hotpatch.ToLuaPath(source)
+    local path = string.gsub(source, "^@", "")
+
+    path = string.match(path, "^addons/[^/]+/(.*)$") or path
+    path = string.match(path, "^lua/(.*)$") or string.match(path, "^gamemodes/(.*)$") or path
+
+    return path
+end
+
+--- Resolves an include path the way the engine does: first next to the file that called include, then from the root of the Lua folder.
+---@realm shared
+---@param path string Path as given to include.
+---@param level number Stack level of the function that called include.
+---@return string
+function hotpatch.ResolvePath(path, level)
+    local info = debug.getinfo(level + 1, "S")
+
+    if ( !info or !isstring(info.source) ) then return path end
+
+    local folder = string.GetPathFromFilename(hotpatch.ToLuaPath(info.source))
+
+    if ( folder == "" ) then return path end
+
+    local candidate = folder .. path
+
+    if ( hotpatch.sources[candidate] or file.Exists(candidate, "LUA") ) then
+        return candidate
+    end
+
+    return path
+end
+
+--- Lists a folder's Lua files and subfolders in the order file.Find gives them, adding files and folders that only exist as patches this session.
+---@realm shared
+---@param directory string LUA-relative folder, without a trailing slash.
+---@return string[] files, string[] folders
+function hotpatch.FindLua(directory)
+    local files, folders = file.Find(directory .. "/*", "LUA")
+    local fileSet, folderSet = {}, {}
+
+    files, folders = files or {}, folders or {}
+
+    for _, name in ipairs(files) do fileSet[name] = true end
+    for _, name in ipairs(folders) do folderSet[name] = true end
+
+    local prefix = directory .. "/"
+    local bAdded = false
+
+    for path in pairs(hotpatch.sources) do
+        if ( !string.StartsWith(path, prefix) ) then continue end
+
+        local rest = string.sub(path, #prefix + 1)
+        local folder = string.match(rest, "^([^/]+)/")
+
+        if ( folder ) then
+            if ( !folderSet[folder] ) then
+                folderSet[folder] = true
+                table.insert(folders, folder)
+                bAdded = true
+            end
+        elseif ( !fileSet[rest] ) then
+            fileSet[rest] = true
+            table.insert(files, rest)
+            bAdded = true
+        end
+    end
+
+    if ( bAdded ) then
+        table.sort(files)
+        table.sort(folders)
+    end
+
+    return files, folders
+end
+
+--- Runs a file through the normal include, but uses this session's patched source for any file that has one, including files it includes in turn. Relative paths resolve against the calling file, as the engine's include would.
+---@realm shared
+---@param path string Path as given to include.
 ---@return any result
 function hotpatch.Include(path)
+    path = hotpatch.ResolvePath(path, 2)
+
     local source = hotpatch.sources[path]
 
     if ( !source ) then
@@ -231,13 +312,34 @@ if ( SERVER ) then
             hotpatch.times[entry.disk] = file.Time(entry.disk, "GAME")
 
             if ( !bFirstScan ) then
-                hotpatch.pending[entry.lua] = entry.disk
-                timer.Create("zb.hotpatch.settle", hotpatch.SETTLE_DELAY, 1, hotpatch.ApplyPending)
+                hotpatch.MarkChanged(entry)
             end
         end
     end
 
-    --- Checks the next slice of files for a newer write time, collecting changed ones until the burst settles.
+    --- Records a changed file for the next patch and restarts the quiet period.
+    ---@realm server
+    ---@param entry table {disk = string, lua = string}
+    function hotpatch.MarkChanged(entry)
+        hotpatch.pending[entry.lua] = entry.disk
+        hotpatch.lastChange = SysTime()
+        hotpatch.bSweepChanged = true
+    end
+
+    --- Runs after each full pass over the watched files: applies the pending burst only once a whole pass found nothing new and the quiet period has passed, so an update spread over the tree applies as one patch.
+    ---@realm server
+    function hotpatch.OnSweepDone()
+        local bChanged = hotpatch.bSweepChanged
+
+        hotpatch.bSweepChanged = false
+
+        if ( bChanged or next(hotpatch.pending) == nil ) then return end
+        if ( SysTime() - (hotpatch.lastChange or 0) < hotpatch.SETTLE_DELAY ) then return end
+
+        hotpatch.ApplyPending()
+    end
+
+    --- Checks the next slice of files for a newer write time, collecting changed ones until a full pass over the tree comes back quiet.
     ---@realm server
     function hotpatch.Watch()
         local files = hotpatch.files
@@ -247,6 +349,7 @@ if ( SERVER ) then
         for _ = 1, math.min(hotpatch.CHECKS_PER_TICK, #files) do
             if ( hotpatch.cursor > #files ) then
                 hotpatch.cursor = 1
+                hotpatch.OnSweepDone()
             end
 
             local entry = files[hotpatch.cursor]
@@ -256,8 +359,7 @@ if ( SERVER ) then
 
             if ( fileTime != hotpatch.times[entry.disk] ) then
                 hotpatch.times[entry.disk] = fileTime
-                hotpatch.pending[entry.lua] = entry.disk
-                timer.Create("zb.hotpatch.settle", hotpatch.SETTLE_DELAY, 1, hotpatch.ApplyPending)
+                hotpatch.MarkChanged(entry)
             end
         end
     end
