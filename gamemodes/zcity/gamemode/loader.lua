@@ -28,9 +28,20 @@ local function IncluderFunc(fileName)
 	end
 end
 
+-- Lists a folder's Lua files and subfolders, adding files the hot patcher delivered this session, since a client cannot find a file that was added after it joined.
+local function FindLua(directory)
+	if zb.hotpatch and zb.hotpatch.FindLua then
+		return zb.hotpatch.FindLua(directory)
+	end
+
+	local files, folders = file.Find(directory .. "/*", "LUA")
+
+	return files or {}, folders or {}
+end
+
 --прошу обратить внимание что файлы внутри папок загружаются первыми
 local function LoadFromDir(directory)
-	local files, folders = file.Find(directory .. "/*", "LUA")
+	local files, folders = FindLua(directory)
 
 	for _, v in ipairs(folders) do
 		LoadFromDir(directory .. "/" .. v)
@@ -67,7 +78,26 @@ end
 -- Which mode each mode file or folder defined last time, so a Lua refresh can run the file over the mode's live table and keep the round in progress.
 zb.modeSources = zb.modeSources or {}
 
-local function InitMode(source)
+-- Keys each mode took from its base the last time it loaded, so a reload can drop the stale copies and take the base's current functions.
+zb.modeInherited = zb.modeInherited or {}
+
+-- Functions each mode's own files defined the last time it loaded, so a function removed from a file is removed from the live mode too.
+zb.modeOwn = zb.modeOwn or {}
+
+-- Returns the functions a mode table holds before its files run again, so the reload can tell which ones the files defined.
+local function SnapshotFunctions(mode)
+	local snapshot = {}
+
+	for key, value in pairs(mode) do
+		if isfunction(value) then
+			snapshot[key] = value
+		end
+	end
+
+	return snapshot
+end
+
+local function InitMode(source, snapshot)
 	if table.IsEmpty(MODE) then return end
 
 	local name = MODE.name
@@ -77,8 +107,42 @@ local function InitMode(source)
 	end
 	local saved = zb.modes[name] and zb.modes[name].saved or {} -- saved table is used for saving data between hotloads
 
+	if snapshot then
+		local stale = {}
+
+		for key in pairs(zb.modeInherited[name] or {}) do stale[key] = true end
+		for key in pairs(zb.modeOwn[name] or {}) do stale[key] = true end
+
+		for key in pairs(stale) do
+			if isfunction(MODE[key]) and MODE[key] == snapshot[key] then
+				MODE[key] = nil
+			end
+		end
+	end
+
+	local own = {}
+
+	for key, value in pairs(MODE) do
+		if isfunction(value) and (!snapshot or value != snapshot[key]) then
+			own[key] = true
+		end
+	end
+
+	zb.modeOwn[name] = own
+
 	if MODE.base then
-		table.Inherit(MODE, zb.modes[MODE.base])
+		local base = zb.modes[MODE.base]
+		local inherited = {}
+
+		for key in pairs(base) do
+			if MODE[key] == nil then
+				inherited[key] = true
+			end
+		end
+
+		zb.modeInherited[name] = inherited
+
+		table.Inherit(MODE, base)
 
 		for i, tbl in pairs(MODE) do
 			if istable(MODE[i]) and istable(zb.modes[MODE.base][i]) then
@@ -105,6 +169,8 @@ local function InitMode(source)
 			zb.ModesChances[name] = zb.ModesChances[name] or MODE.Chance
 		end
 	end
+
+	zb.modesHooks[name] = {}
 
 	for k, v2 in pairs(MODE) do
 		if isfunction(v2) then
@@ -150,9 +216,40 @@ if SERVER then
 	end)
 end
 
+-- Copies each base mode's current functions into the modes built on it, base first, so a reload reaches a derived mode even when it loaded before its base.
+local function RefreshInheritance()
+	local done = {}
+
+	local function Refresh(name, depth)
+		if done[name] or depth > 16 then return end
+
+		done[name] = true
+
+		local mode = zb.modes[name]
+		local base = mode and mode.base and zb.modes[mode.base]
+
+		if !base then return end
+
+		Refresh(mode.base, depth + 1)
+
+		for key in pairs(zb.modeInherited[name] or {}) do
+			local value = base[key]
+
+			if isfunction(value) and mode[key] != value then
+				mode[key] = value
+				addModeHook(mode, key, value)
+			end
+		end
+	end
+
+	for name in pairs(zb.modes) do
+		Refresh(name, 0)
+	end
+end
+
 local function LoadModes()
 	local directory = "zcity/gamemode/modes"
-	local files, folders = file.Find(directory .. "/*", "LUA")
+	local files, folders = FindLua(directory)
 
 	if SERVER then
 		zb.ModesChances = util.JSONToTable(file.Read(chancesfile,  "DATA") or "") or {}
@@ -161,18 +258,22 @@ local function LoadModes()
 	for _, v in ipairs(files) do
 		local source = directory .. "/" .. v
 		MODE = zb.modes[zb.modeSources[source] or ""] or {}
+		local snapshot = SnapshotFunctions(MODE)
 		IncluderFunc(source)
-		InitMode(source)
+		InitMode(source, snapshot)
 		MODE = nil
 	end
 
 	for _, v in ipairs(folders) do
 		local source = directory .. "/" .. v
 		MODE = zb.modes[zb.modeSources[source] or ""] or {}
+		local snapshot = SnapshotFunctions(MODE)
 		LoadFromDir(source)
-		InitMode(source)
+		InitMode(source, snapshot)
 		MODE = nil
 	end
+
+	RefreshInheritance()
 
 	if SERVER and !file.Exists(chancesfile,  "DATA") then
 		file.Write(chancesfile, util.TableToJSON(zb.ModesChances, true))
